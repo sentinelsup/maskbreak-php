@@ -19,13 +19,13 @@ network token and the browser check. The Maskbreak dashboard's setup uses the
 same names.
 
 **1. Add the script to the page with your form**, and `class="monocle-enriched"`
-to the `<form>` element itself (never to an input):
+to the `<form>` element itself. Obtain any required consent before running the script.
 
 ```html
 <script async src="https://maskbreak.com/assets/sentinel.js"></script>
 
 <form class="monocle-enriched" method="post" action="/signup.php">
-  <!-- your fields; the script adds monocle, sentinel_fp and sentinel_tz -->
+  <!-- your fields; the script adds monocle, sentinel_fp, sentinel_probe and sentinel_tz -->
 </form>
 ```
 
@@ -42,6 +42,7 @@ browser part sends it:
 | --- | --- | --- |
 | `monocle` (network token) | `token` | `token` |
 | `sentinel_fp` (browser check) | `fingerprintEventId` | `fingerprintEventId` |
+| `sentinel_probe` (browser evidence for Mask ID) | `browserProbe` | `browserProbe` |
 | `sentinel_tz` (time zone) | `tz` | `tz` (optional; `evaluate()` sends it since 0.3.0) |
 
 Start in watch mode: every submission is checked and logged, a submission with
@@ -81,17 +82,18 @@ $in = json_decode(file_get_contents('php://input') ?: '', true);
 $in = is_array($in) ? $in : $_POST;
 $token = $in['token'] ?? $in['monocle'] ?? '';
 $eventId = $in['fingerprintEventId'] ?? $in['sentinel_fp'] ?? '';
+$probe = $in['browserProbe'] ?? $in['sentinel_probe'] ?? '';
 $tz = $in['tz'] ?? $in['sentinel_tz'] ?? '';
 
 $decision = null;
 try {
     if ($token !== '') {
-        $result = $sentinel->evaluate(['token' => $token, 'fingerprintEventId' => $eventId, 'tz' => $tz]);
+        $result = $sentinel->evaluate(['token' => $token, 'fingerprintEventId' => $eventId, 'browserProbe' => $probe, 'tz' => $tz]);
         // A test or sample answer is never a real visitor's verdict: anyone can send a test token.
         // A degraded answer is one the network check could not run for: no verdict either.
         $decision = ($result->isFixture() || $result->degraded) ? null : $result->decision;
     } elseif ($mode !== 'enforce') {
-        $decision = maskbreak_report_without_token(['fingerprintEventId' => $eventId, 'tz' => $tz])['decision'] ?? null;
+        $decision = maskbreak_report_without_token(['fingerprintEventId' => $eventId, 'browserProbe' => $probe, 'tz' => $tz])['decision'] ?? null;
     }
 } catch (\Sentinel\SentinelException $e) {
     error_log('[maskbreak] check unavailable: ' . $e->getMessage());
@@ -194,14 +196,45 @@ $result->ruleMatched;         // signals your rules matched, or null
 $result->exceptionMatched;    // pins that matched, or null
 $result->evaluatedInMs;
 
-$result->isBlocked();         // decision === 'block', or (since 0.2.0) a test/sandbox/sample answer
-$result->isFixture();         // true for a test-token, test-key, sandbox or sample answer
-$result->isSuspicious();      // decision !== 'allow', or (since 0.3.2) a test/sandbox/sample answer
-$result->isDisposableEmail(); // burner domain, when an email was supplied
+$result->isBlocked();           // decision === 'block', or (since 0.2.0) a test/sandbox/sample answer
+$result->isFixture();           // true for a test-token, test-key, sandbox or sample answer
+$result->isSuspicious();        // decision !== 'allow', or (since 0.3.2) a test/sandbox/sample answer
+$result->isDisposableEmail();   // burner domain, when an email was supplied
+$result->antidetectProduct();   // matched antidetect browser name (e.g. 'AdsPower'), or null
+$result->antidetectConfidence(); // 'confirmed' | 'likely' | null
+$result->antidetectLabel();     // e.g. 'Antidetect browser "AdsPower" detected', or null
 ```
 
 The API contract is additive, so `raw` always holds the full payload — new
 server-side fields are reachable without upgrading the package.
+
+## Mask ID
+
+The standard loader includes Mask ID on every eligible live check.
+Pass `token`, `fingerprintEventId` and the unchanged `browserProbe` from
+`Sentinel.collect()` to `evaluate()`. Read
+`$result->maskId()` and `$result->maskIdBasis()`. Both return `null` if device
+evidence is unavailable. A `graphics` profile can
+match across browsers. The `browser` fallback is browser-specific. Compare
+IDs only within one workspace, project and HTTPS origin. Similar devices
+can match, so never use Mask ID to authorize a visitor.
+
+`$result->maskIdTimesSeen()` counts verified visits with this Mask ID in
+the past 90 days, including this visit. Each event counts once, even on
+retries. The method returns `null` when the count is unavailable.
+
+## Agent identification
+
+Pass the visitor's original `userAgent` to `evaluate()`. For Web Bot Auth,
+add an `agentRequest` array with the original `host`, `signatureAgent`,
+`signatureInput` and `signature` strings. Include `method` and `path` when
+signed. Never send the entire header collection, cookies or authorization
+credentials.
+
+A match returns `$result->agent`. A self-declared User-Agent can be copied.
+For crawlers without a browser token, use [POST /v1/evaluate](https://maskbreak.com/api#evaluate)
+directly. Set `recordAgent` to `true` to count and record an otherwise silent
+tokenless match. The SDK's token requirements still apply.
 
 ## Routing on the decision
 
@@ -226,15 +259,17 @@ switch ($result->decision) {
 ### Guard a signup, with the burner-email signal
 
 ```php
-// $token and $eventId come from the quick start's field mapping.
+// $token, $eventId and $probe come from the quick start's field mapping.
 try {
     $result = $sentinel->evaluate([
         'token' => $token,
         'fingerprintEventId' => $eventId,
+        'browserProbe'       => $probe ?? null,
         'email' => $in['email'] ?? '',   // never stored or logged by Maskbreak; scored by the
                                           // email- and phone-intelligence provider while that is on
     ]);
 } catch (\Sentinel\SentinelException $e) {
+    error_log('Maskbreak check unavailable');
     $result = null;   // no token, or the call failed: see "Failing open"
 }
 
@@ -271,6 +306,7 @@ devices or addresses.
 $result = $sentinel->evaluate([
     'token'              => $token,     // the quick start's field mapping
     'fingerprintEventId' => $eventId,
+    'browserProbe'       => $probe,
     'accountId'          => (string) $user->id,
 ]);
 ```
@@ -323,6 +359,7 @@ try {
     $result = $sentinel->evaluate([
         'token'              => $token,                                 // the quick start's field mapping
         'fingerprintEventId' => $eventId,
+        'browserProbe'       => $probe ?? null,
         'tz'                 => $tz,
         'event'              => 'login',
         'accountId'          => $user !== null ? (string) $user->id : null, // your own id for the account
@@ -450,6 +487,7 @@ The collector adds these hidden inputs to marked forms:
 | --- | --- | --- |
 | `monocle` | Network (VPN, proxy, Tor, datacenter) | `token` |
 | `sentinel_fp` | Device (antidetect, automation, tampering) | `fingerprintEventId` |
+| `sentinel_probe` | Browser evidence for Mask ID | `browserProbe` |
 | `sentinel_tz` | Browser time zone | `tz` (optional) |
 
 The device layer degrades to null rather than failing, so a blocked
@@ -463,7 +501,7 @@ const evidence = window.Sentinel ? await window.Sentinel.collect() : {};
 await fetch('/signup.php', {
   method: 'POST',
   headers: { 'Content-Type': 'application/json' },
-  // evidence = { token, fingerprintEventId, tz }, already the API's names
+  // evidence = { token, fingerprintEventId, browserProbe, tz }, already the API's names
   body: JSON.stringify({ email: form.email.value, ...evidence })
 });
 ```
@@ -474,7 +512,7 @@ component and Route Handler), and the
 [Content-Security-Policy sources](https://maskbreak.com/integrate.md#content-security-policy)
 the script needs.
 
-This synchronous client forwards `token`, `fingerprintEventId`, `accountId`,
+This synchronous client forwards `token`, `fingerprintEventId`, `browserProbe`, `accountId`,
 `email` and, since 0.3.0, `tz`, `phone` and sign-in outcome fields. It does not expose
 every REST operation and does not provide automatic retries or a circuit
 breaker. Full additive response fields remain in `raw`. An empty or missing

@@ -28,8 +28,11 @@ final class EvaluateResult
     /** @var array<string,mixed> vpn, proxy, privacy_relay, datacenter, anonymous, tor, residential, service. */
     public $network;
 
-    /** @var array<string,mixed> Device signals, populated when fingerprintEventId was sent. */
+    /** @var array<string,mixed> Device signals, populated when fingerprintEventId was sent (antidetect, antidetect_product, antidetect_confidence, antidetect_label, automation, automation_tool, emulator, virtual_machine, incognito, visitor_id, tampering_score, probe_signals). */
     public $device;
+
+    /** @var array<string,mixed>|null Matched agent and the evidence behind the match. */
+    public $agent;
 
     /** @var list<string> Machine-readable reason codes (vpn_detected, disposable_email, ...). */
     public $reasons;
@@ -115,6 +118,7 @@ final class EvaluateResult
         $this->country = isset($data['country']) ? (string) $data['country'] : null;
         $this->network = isset($data['network']) && is_array($data['network']) ? $data['network'] : [];
         $this->device = isset($data['device']) && is_array($data['device']) ? $data['device'] : [];
+        $this->agent = isset($data['agent']) && is_array($data['agent']) ? $data['agent'] : null;
         $this->reasons = isset($data['reasons']) && is_array($data['reasons']) ? array_values($data['reasons']) : [];
         $this->email = isset($data['email']) && is_array($data['email']) ? $data['email'] : null;
         $this->account = isset($data['account']) && is_array($data['account']) ? $data['account'] : null;
@@ -159,6 +163,97 @@ final class EvaluateResult
     public function isFixture(): bool
     {
         return $this->test || $this->sample || $this->sandbox;
+    }
+
+    /**
+     * Matched antidetect browser product name (e.g. "AdsPower", "GoLogin",
+     * "Dolphin Anty") when identified on the device layer, or null.
+     */
+    public function antidetectProduct(): ?string
+    {
+        $val = $this->device['antidetect_product'] ?? null;
+        return is_string($val) && $val !== '' ? $val : null;
+    }
+
+    /**
+     * Confidence level for antidetectProduct() ("confirmed" or "likely"), or null.
+     */
+    public function antidetectConfidence(): ?string
+    {
+        $val = $this->device['antidetect_confidence'] ?? null;
+        return is_string($val) && $val !== '' ? $val : null;
+    }
+
+    /**
+     * Human-readable detection summary when an antidetect browser was named
+     * (e.g. 'Antidetect browser "AdsPower" detected'), or null.
+     */
+    public function antidetectLabel(): ?string
+    {
+        $val = $this->device['antidetect_label'] ?? null;
+        return is_string($val) && $val !== '' ? $val : null;
+    }
+
+    /**
+     * Matched automation framework (e.g. "Playwright / Patchright", "Nodriver")
+     * when identified on the device layer, or null.
+     */
+    public function automationTool(): ?string
+    {
+        $val = $this->device['automation_tool'] ?? null;
+        return is_string($val) && $val !== '' ? $val : null;
+    }
+
+    /** Desktop Chromium extension availability, for context only. */
+    public function botAntiDetectChrome(): ?string
+    {
+        $val = $this->device['bot_anti_detect_chrome'] ?? null;
+        return in_array($val, ['has_extension', 'no_extension', 'unavailable'], true) ? $val : null;
+    }
+
+    /**
+     * Advisory browser comparison with a temporary reference when available.
+     * @return array<string, mixed>|null
+     */
+    public function crossBrowser(): ?array
+    {
+        $val = $this->device['cross_browser'] ?? null;
+        return is_array($val) ? $val : null;
+    }
+
+    /** Advisory Mask ID scoped to one workspace, project and HTTPS origin. */
+    public function maskId(): ?string
+    {
+        $val = $this->device['mask_id'] ?? null;
+        return is_string($val) && preg_match('/\Amid_[A-Za-z0-9_-]{22}\z/', $val) ? $val : null;
+    }
+
+    /** Graphics profiles can match across browsers. The fallback is browser-specific. */
+    public function maskIdBasis(): ?string
+    {
+        $val = $this->device['mask_id_basis'] ?? null;
+        return in_array($val, ['graphics', 'browser'], true) ? $val : null;
+    }
+
+    /** Distinct verified visits with this Mask ID in the past 90 days, including this visit. */
+    public function maskIdTimesSeen(): ?int
+    {
+        $val = $this->device['mask_id_times_seen'] ?? null;
+        return is_int($val) && $val > 0 ? $val : null;
+    }
+
+    /**
+     * Triggered antidetect/stealth probe signal codes, if any.
+     *
+     * @return list<string>
+     */
+    public function probeSignals(): array
+    {
+        $val = $this->device['probe_signals'] ?? null;
+        if (!is_array($val)) {
+            return [];
+        }
+        return array_values(array_filter($val, static fn ($s): bool => is_string($s) && $s !== ''));
     }
 
     /**

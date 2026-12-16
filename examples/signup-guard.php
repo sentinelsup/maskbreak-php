@@ -22,6 +22,8 @@ try {
     $result = $sentinel->evaluate([
         'token'              => $_POST['monocle'] ?? '',
         'fingerprintEventId' => $_POST['sentinel_fp'] ?? '',
+        'tz'                 => $_POST['sentinel_tz'] ?? '',
+        'browserProbe'       => $_POST['sentinel_probe'] ?? '',
         'email'              => $_POST['email'] ?? '',   // transient, never stored
     ]);
 } catch (SentinelException $e) {
@@ -35,6 +37,15 @@ try {
 // example opts to fail open on signup; use explicit safeguards for risky actions.
 if ($result === null) {
     create_account($_POST['email']);
+    exit;
+}
+
+// Never trust a test/sandbox/sample fixture answer on a real signup: the public
+// test tokens (e.g. test_clean) return decision=allow with test=true.
+if ($result->isFixture()) {
+    http_response_code(403);
+    error_log('[sentinel] fixture token rejected on live signup');
+    echo 'Signup unavailable.';
     exit;
 }
 

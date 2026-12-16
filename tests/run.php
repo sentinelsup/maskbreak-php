@@ -420,6 +420,39 @@ check('evaluate sends each new field under its API name, only when given', funct
         $client->lastPayload, 'false is an answer, and an int session ID is sent');
 });
 
+check('evaluate forwards the loader evidence and reads Mask ID only from the response', function (): void {
+    $evidence = ['token' => 'tok', 'fingerprintEventId' => 'evt', 'browserProbe' => 'sealed', 'siteId' => 'site'];
+    foreach (['graphics', 'browser'] as $basis) {
+        $device = ['mask_id' => 'mid_0123456789abcdefghij-_', 'mask_id_basis' => $basis, 'mask_id_times_seen' => 2, 'times_seen' => 1];
+        $client = new StubClient(['decision' => 'allow', 'device' => $device]);
+        $result = $client->evaluate($evidence + ['maskId' => 'forged', 'mask_id' => 'forged', 'mask_id_times_seen' => 9]);
+        assertSameValue($evidence, $client->lastPayload);
+        assertSameValue($device['mask_id'], $result->maskId());
+        assertSameValue($basis, $result->maskIdBasis());
+        assertSameValue(2, $result->maskIdTimesSeen());
+    }
+    foreach ([[], ['mask_id' => 'mid_short', 'mask_id_basis' => 'unknown'], ['mask_id' => 1, 'mask_id_basis' => []]] as $device) {
+        $result = new EvaluateResult(['device' => $device]);
+        assertSameValue(null, $result->maskId());
+        assertSameValue(null, $result->maskIdBasis());
+        assertSameValue(null, $result->maskIdTimesSeen());
+    }
+    foreach ([0, -1, 1.5, true, '2'] as $invalid) {
+        $result = new EvaluateResult(['device' => ['mask_id_times_seen' => $invalid]]);
+        assertSameValue(null, $result->maskIdTimesSeen());
+    }
+});
+
+check('evaluate exposes agent evidence and keeps token requirements', function (): void {
+    $agent = ['id' => 'gptbot', 'name' => 'GPTBot', 'provider' => 'OpenAI', 'type' => 'ai_crawler',
+        'detection_method' => 'self_declared', 'detection_signals' => ['user_agent']];
+    $client = new StubClient(['decision' => 'allow', 'agent' => $agent], 200, false);
+    assertSameValue($agent, $client->evaluate(['token' => 'tok', 'userAgent' => 'GPTBot/1.0'])->agent);
+    assertThrows('token', function () use ($client): void {
+        $client->evaluate(['token' => ' ', 'userAgent' => 'GPTBot/1.0', 'recordAgent' => true]);
+    });
+});
+
 check('the fixed-list fields are read like the API reads them, and sent in its spelling', function (): void {
     $client = new StubClient(['decision' => 'allow'], 200, false);
     foreach (['checkout', 'account_recovery'] as $action) {
@@ -444,6 +477,10 @@ check('a value the API would ignore or misread is refused before anything is sen
         [['tz' => 3], 'tz must be a string'],
         [['phone' => 4420794609], 'phone must be a string'],
         [['event' => 'login', 'userAgent' => ['Mozilla']], 'userAgent must be a string'],
+        [['recordAgent' => 1], 'recordAgent must be true or false'],
+        [['agentRequest' => 'bad'], 'agentRequest must be an array'],
+        [['agentRequest' => ['host' => 'shop.example']], 'agentRequest.signatureAgent'],
+        [['agentRequest' => ['host' => "a\nb"]], 'agentRequest.host'],
         [['event' => 'login', 'ip' => ['81.20.33.4']], 'ip must be a string'],
         [['event' => 'login', 'sessionId' => str_repeat('x', 257)], 'sessionId must be a string or an int of at most 256 characters'],
         [['event' => 'login', 'sessionId' => 1.5], 'sessionId must be'],

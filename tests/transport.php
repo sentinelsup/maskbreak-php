@@ -67,6 +67,15 @@ try {
         throw new RuntimeException('the payload must survive bytes that are not UTF-8: ' . json_encode($received));
     }
     $passed++;
+    $request = ['host' => 'shop.example', 'signatureAgent' => '"https://agent.example"',
+        'signatureInput' => 'sig=("@authority")', 'signature' => 'sig=:YWJjZA==:', 'method' => 'GET', 'path' => '/products'];
+    $echo = $client('echo')->evaluate(['token' => 'fixture', 'userAgent' => 'GPTBot/1.0', 'recordAgent' => true,
+        'agentRequest' => $request + ['authorization' => 'omit', 'cookie' => 'omit']]);
+    $received = $echo->raw['received'] ?? [];
+    if (($received['agentRequest'] ?? null) !== $request || ($received['recordAgent'] ?? null) !== true) {
+        throw new RuntimeException('Only Web Bot Auth components should be forwarded');
+    }
+    $passed++;
     $setup = $client('setup')->setupStatus();
     if ($setup['status'] !== 'waiting' || $setup['method'] !== 'GET' || $setup['path'] !== '/setup/v1/setup'
         || $setup['auth'] !== 'Bearer sk_test_fixture' || $setup['body'] !== '') {

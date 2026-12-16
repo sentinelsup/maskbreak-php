@@ -55,11 +55,11 @@ class Client
         'verifiedEvent' => [['login', 'signup', 'password_change', 'account_change'], 'the API ignores any other value'],
     ];
 
-    /** The API reads only a real boolean here; anything else silently becomes "not known". */
-    private const BOOLEANS = ['loginSucceeded', 'succeeded'];
+    /** Only JSON booleans are accepted here. */
+    private const BOOLEANS = ['loginSucceeded', 'succeeded', 'recordAgent'];
 
     /** The API reads these only when they are strings. */
-    private const STRINGS = ['tz', 'phone', 'userAgent', 'ip'];
+    private const STRINGS = ['tz', 'phone', 'userAgent', 'ip', 'browserProbe', 'siteId'];
 
     /** The API drops a longer session ID without a word (the device stands in for the session). */
     private const MAX_SESSION_ID = 256;
@@ -82,7 +82,7 @@ class Client
      * carries the key or anything about the visitor.
      */
     private const MISSING_BROWSER_PART = 'Sentinel: a check was sent without fingerprintEventId, so Maskbreak checks it '
-        . 'without the browser part (bots, fake browsers and emulators go unchecked): keep the script on the page '
+        . 'without the browser part (device checks for automation, fake browsers and emulators are skipped): keep the script on the page '
         . 'with your form and forward its sentinel_fp field (or the fingerprintEventId from Sentinel.collect()) as '
         . 'fingerprintEventId. Shown once per process; new \Sentinel\Client(warnMissingBrowserPart: false) or '
         . '$client->warnMissingBrowserPart(false) turns it off.';
@@ -218,7 +218,10 @@ class Client
      *                                          succeeded (absent means pending).
      *     @var string|int  $sessionId          With an event: your session ID, at most 256 characters.
      *                                          Only a keyed hash of it leaves Maskbreak.
-     *     @var string      $userAgent          With an event: the User-Agent header your server received.
+     *     @var string      $userAgent          The visitor's original User-Agent header.
+     *     @var array       $agentRequest       Original host, signatureAgent, signatureInput and signature,
+     *                                          optionally method and path, all strings.
+     *     @var bool        $recordAgent        Count and record an otherwise silent tokenless agent match.
      *     @var string      $ip                 With an event: the visitor's address as your server saw
      *                                          it, used only when the network token gave none.
      *     @var string      $reason             With password_change: user, forgot or forced.
@@ -282,6 +285,23 @@ class Client
             }
             $payload[$key] = $input[$key];
         }
+        if (self::given($input['agentRequest'] ?? null)) {
+            $request = $input['agentRequest'];
+            if (!is_array($request)) {
+                throw new SentinelException('Sentinel::evaluate: agentRequest must be an array.');
+            }
+            // Copy only Web Bot Auth components, never cookies or authorization headers.
+            foreach (['host', 'signatureAgent', 'signatureInput', 'signature', 'method', 'path'] as $name) {
+                $value = $request[$name] ?? null;
+                if (($name === 'method' || $name === 'path') && !self::given($value)) {
+                    continue;
+                }
+                if (!is_string($value) || trim($value) === '' || strpbrk($value, "\r\n") !== false) {
+                    throw new SentinelException('Sentinel::evaluate: agentRequest.' . $name . ' must be a non-empty, single-line string.');
+                }
+                $payload['agentRequest'][$name] = $value;
+            }
+        }
         if (isset($picked['event'])) {
             $payload['event'] = $picked['event'];
         }
@@ -303,6 +323,13 @@ class Client
                 );
             }
             $payload['sessionId'] = $id;
+        }
+        if (self::given($input['projectId'] ?? null)) {
+            $pid = $input['projectId'];
+            if (!is_int($pid) || $pid < 1) {
+                throw new SentinelException('Sentinel::evaluate: projectId must be a positive integer.');
+            }
+            $payload['projectId'] = $pid;
         }
         foreach (['reason', 'verificationType', 'verifiedEvent'] as $key) {
             if (isset($picked[$key])) {
@@ -495,7 +522,13 @@ class Client
         }
 
         $isObject = is_object(json_decode($raw));
-        $decoded = $isObject ? json_decode($raw, true) : [];
+        if (!$isObject) {
+            if ($status < 200 || $status >= 300) {
+                throw new SentinelException('Sentinel: API returned ' . $status . ' with an unreadable error response', $status);
+            }
+            throw new SentinelException('Sentinel: expected a valid JSON object', $status);
+        }
+        $decoded = json_decode($raw, true);
 
         if ($status < 200 || $status >= 300) {
             $detail = isset($decoded['error']) && is_string($decoded['error'])
@@ -506,10 +539,6 @@ class Client
                 $status,
                 $decoded
             );
-        }
-
-        if (!$isObject) {
-            throw new SentinelException('Sentinel: expected a valid JSON object', $status);
         }
 
         return $decoded;

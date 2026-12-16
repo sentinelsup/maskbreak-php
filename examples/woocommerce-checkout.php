@@ -70,12 +70,20 @@ add_action('woocommerce_after_checkout_validation', static function ($data, $err
     $fingerprint = isset($_POST['sentinel_fp'])
         ? sanitize_text_field(wp_unslash($_POST['sentinel_fp']))
         : '';
+    $tz = isset($_POST['sentinel_tz'])
+        ? sanitize_text_field(wp_unslash($_POST['sentinel_tz']))
+        : '';
+    $probe = isset($_POST['sentinel_probe']) && is_string($_POST['sentinel_probe'])
+        ? wp_unslash($_POST['sentinel_probe'])
+        : '';
 
     try {
         $sentinel = new Client(MASKBREAK_API_KEY);
         $result = $sentinel->evaluate([
             'token'              => $token,
             'fingerprintEventId' => $fingerprint,
+            'tz'                 => $tz,
+            'browserProbe'       => $probe,
             // Links repeat devices to accounts for this merchant only.
             'accountId'          => is_user_logged_in() ? (string) get_current_user_id() : '',
             'email'              => isset($data['billing_email']) ? (string) $data['billing_email'] : '',
