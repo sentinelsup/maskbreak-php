@@ -555,7 +555,7 @@ Visitor checks (`evaluate()`) are counted per calendar month in UTC, with no hou
 ## Related
 
 - [API reference](https://maskbreak.com/api) — reason codes, response fields, stability policy
-- [Node SDK](https://github.com/sentinelsup/maskbreak-node) · [Python SDK](https://pypi.org/project/sentinelsup/)
+- [Node SDK](https://github.com/sentinelsup/maskbreak-node) · [Python SDK](https://pypi.org/project/maskbreak/)
 - [Disposable email detection: flag it, don't block on it](https://maskbreak.com/blog/disposable-email-detection)
 
 ## License
