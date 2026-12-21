@@ -1,6 +1,6 @@
 {
     "name": "sentinelsup/sdk",
-    "description": "Official Maskbreak SDK for browser-backed fraud checks and cloud/Tor IP lookups.",
+    "description": "Official Maskbreak SDK for checking signups, logins and checkouts with network and browser evidence.",
     "keywords": [
         "fraud-detection",
         "fraud-prevention",

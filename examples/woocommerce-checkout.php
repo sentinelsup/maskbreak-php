@@ -7,10 +7,14 @@ declare(strict_types=1);
  * antidetect browser and automation signals before the payment gateway is hit.
  *
  * Classic shortcode checkout only, not WooCommerce Checkout Blocks/Store API.
- * Drop this in a small site plugin (or your theme's functions.php) and set
- * MASKBREAK_API_KEY in wp-config.php:
+ * Add the checkout page’s exact HTTPS hostname in Settings → Projects & sites.
+ * Copy the public data-site value from the project’s script tag and the same
+ * project’s secret API key into wp-config.php. Keep the key on your server.
  *
+ *     define('MASKBREAK_SITE_ID', 'YOUR_SITE_ID');
  *     define('MASKBREAK_API_KEY', 'sk_live_...');
+ *
+ * Put this code in a small site plugin or your theme’s functions.php.
  *
  * Card testing is the abuse this stops: an attacker runs stolen card numbers
  * through your checkout in bulk, and each declined authorisation costs you a
@@ -38,6 +42,15 @@ add_action('wp_enqueue_scripts', static function (): void {
             null,
             false          // header, not footer: it needs time to resolve before submit
         );
+        $siteId = defined('MASKBREAK_SITE_ID') ? MASKBREAK_SITE_ID : '';
+        if (is_string($siteId) && preg_match('/^site_[0-9A-Za-z]{16,64}$/D', $siteId)) {
+            add_filter('wp_script_attributes', static function ($attributes) use ($siteId) {
+                if (($attributes['id'] ?? '') === 'sentinel-js') {
+                    $attributes['data-site'] = $siteId;
+                }
+                return $attributes;
+            });
+        }
         wp_add_inline_script('sentinel', <<<'JS'
 document.addEventListener('DOMContentLoaded', function () {
     var form = document.querySelector('form.checkout');
@@ -80,6 +93,7 @@ add_action('woocommerce_after_checkout_validation', static function ($data, $err
     try {
         $sentinel = new Client(MASKBREAK_API_KEY);
         $result = $sentinel->evaluate([
+            'event'              => 'checkout',
             'token'              => $token,
             'fingerprintEventId' => $fingerprint,
             'tz'                 => $tz,

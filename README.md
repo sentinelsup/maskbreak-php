@@ -7,7 +7,7 @@ Check a form submission or a WooCommerce checkout from PHP. The client uses cURL
 ## Install
 
 ```sh
-composer require sentinelsup/sdk
+composer require "sentinelsup/sdk:^0.4.0"
 ```
 
 [First visitor check](#quick-start) · [WooCommerce checkout](examples/woocommerce-checkout.php) · [Test your integration](#testing) · [Integration guide](https://maskbreak.com/integrate.md)
@@ -18,11 +18,19 @@ Three steps give you the first complete check, one that carries both the
 network token and the browser check. The Maskbreak dashboard's setup uses the
 same names.
 
-**1. Add the script to the page with your form**, and `class="monocle-enriched"`
-to the `<form>` element itself. Obtain any required consent before running the script.
+**1. Add the script to the page with your form.** For a new website, open
+[Settings → Projects & sites](https://maskbreak.com/settings?open=projects#api-keys)
+and create a project with the exact hostname of the HTTPS page, such as
+`signup.yourdomain.com`. Replace `YOUR_SITE_ID` below with the public
+`data-site` value from the project's script tag. An already confirmed site
+can keep its current tag.
+
+Use an API key from the same workspace on your server only. If you use a
+project key, it must belong to that project. Add `class="monocle-enriched"`
+to the `<form>` itself. Obtain any required consent before running the script.
 
 ```html
-<script async src="https://maskbreak.com/assets/sentinel.js"></script>
+<script async src="https://maskbreak.com/assets/sentinel.js" data-site="YOUR_SITE_ID"></script>
 
 <form class="monocle-enriched" method="post" action="/signup.php">
   <!-- your fields; the script adds monocle, sentinel_fp, sentinel_probe and sentinel_tz -->
@@ -44,6 +52,9 @@ browser part sends it:
 | `sentinel_fp` (browser check) | `fingerprintEventId` | `fingerprintEventId` |
 | `sentinel_probe` (browser evidence for Mask ID) | `browserProbe` | `browserProbe` |
 | `sentinel_tz` (time zone) | `tz` | `tz` (optional; `evaluate()` sends it since 0.3.0) |
+
+Set `event` to `signup` in the server handler. Project setup matches this label
+to the form and requires both network and browser evidence on a live check.
 
 Start in watch mode: every submission is checked and logged, a submission with
 a missing field included (the dashboard then says which half did not arrive),
@@ -88,12 +99,12 @@ $tz = $in['tz'] ?? $in['sentinel_tz'] ?? '';
 $decision = null;
 try {
     if ($token !== '') {
-        $result = $sentinel->evaluate(['token' => $token, 'fingerprintEventId' => $eventId, 'browserProbe' => $probe, 'tz' => $tz]);
+        $result = $sentinel->evaluate(['event' => 'signup', 'token' => $token, 'fingerprintEventId' => $eventId, 'browserProbe' => $probe, 'tz' => $tz]);
         // A test or sample answer is never a real visitor's verdict: anyone can send a test token.
         // A degraded answer is one the network check could not run for: no verdict either.
         $decision = ($result->isFixture() || $result->degraded) ? null : $result->decision;
     } elseif ($mode !== 'enforce') {
-        $decision = maskbreak_report_without_token(['fingerprintEventId' => $eventId, 'browserProbe' => $probe, 'tz' => $tz])['decision'] ?? null;
+        $decision = maskbreak_report_without_token(['event' => 'signup', 'fingerprintEventId' => $eventId, 'browserProbe' => $probe, 'tz' => $tz])['decision'] ?? null;
     }
 } catch (\Sentinel\SentinelException $e) {
     error_log('[maskbreak] check unavailable: ' . $e->getMessage());
@@ -130,6 +141,15 @@ the older `SENTINEL_KEY` and `SENTINEL_API_KEY` names are still read as fallback
 
 ## What's new
 
+### 0.4.0
+
+- Pass `browserProbe` alongside `token` and `fingerprintEventId` for Mask ID.
+  The client also forwards `siteId`, `projectId`, `agentRequest` and `recordAgent`.
+- **Breaking change** — remove calls to `lookup()` before upgrading. The standalone
+  IP lookup has been retired. For a live visit, call `evaluate()` with the
+  browser evidence from that visit.
+- The client no longer sends the legacy `phone` field.
+
 ### 0.3.3
 
 Use `checkout` or `account_recovery` as the event on a browser-backed check. The Events dashboard and CSV export can filter checks by these actions. Set the event from the handler processing the request.
@@ -155,7 +175,7 @@ Use `checkout` or `account_recovery` as the event on a browser-backed check. The
 
 ### 0.3.0 (2026-10-27)
 
-- Added time zone and contact fields, plus sign-in outcomes for account linking.
+- Added time zone and sign-in outcomes for account linking.
 - A value the API would ignore or misread (an `event` such as `'signin'`, a
   `loginSucceeded` that is not `true` or `false`) throws a
   `SentinelException` before anything is sent, instead of a check that quietly
@@ -166,8 +186,7 @@ Use `checkout` or `account_recovery` as the event on a browser-backed check. The
   `$sentinel->warnMissingBrowserPart(false)` turns it off.
 - New `$sentinel->setupStatus()` (`GET /v1/setup`) says whether your checks
   arrive complete and what to fix.
-- `EvaluateResult` gains `phone`,
-  `timezone`, `degraded`, `sandbox`, `sample`, `deviceEvidence`, `evidence`,
+- `EvaluateResult` gains `timezone`, `degraded`, `sandbox`, `sample`, `deviceEvidence`, `evidence`,
   `ruleMatched`, `exceptionMatched` and `evaluatedInMs`.
 
 ## What you get back
@@ -178,14 +197,13 @@ Use `checkout` or `account_recovery` as the event on a browser-backed check. The
 $result->decision;            // 'allow' | 'review' | 'block' — route on this
 $result->riskScore;           // 0-100
 $result->reasons;             // ['vpn_detected', 'disposable_email', ...]
-$result->network;             // ['vpn' => true, 'proxy' => false, 'tor' => false, ...]
+$result->network;             // ['vpn' => true, 'proxy' => false, ...]
 $result->device;              // populated when fingerprintEventId was sent
 $result->country;             // 'DE'
 $result->account;             // the account network (since 0.2.1), when accountId was sent with a live key
 $result->raw;                 // the untouched response body
 
 // Since 0.3.0:
-$result->phone;               // phone sent: ['checked' => true, 'score' => 12, 'risk' => 'low', ...]
 $result->timezone;            // tz sent: ['reported' => 'Europe/Tallinn', 'country' => 'EE', 'matches_ip' => true, 'checked' => true]
 $result->degraded;            // true when the network part was unavailable (no or an unreadable token)
 $result->sandbox;             // true when the public sk_test_sandbox key answered
@@ -262,11 +280,11 @@ switch ($result->decision) {
 // $token, $eventId and $probe come from the quick start's field mapping.
 try {
     $result = $sentinel->evaluate([
+        'event' => 'signup',
         'token' => $token,
         'fingerprintEventId' => $eventId,
         'browserProbe'       => $probe ?? null,
-        'email' => $in['email'] ?? '',   // never stored or logged by Maskbreak; scored by the
-                                          // email- and phone-intelligence provider while that is on
+        'email' => $in['email'] ?? '',   // Check the domain against Maskbreak’s disposable email list.
     ]);
 } catch (\Sentinel\SentinelException $e) {
     error_log('Maskbreak check unavailable');
@@ -292,15 +310,15 @@ is also supplied. Account linking is per-customer and stored as keyed hashes
 (`linked_accounts`); device `first_seen`/`times_seen` history is not
 customer-scoped. With a live key the response also carries `$result->account`
 (the account network, since 18 October 2026): devices per account, your accounts
-per device and per address in 24 hours, `new_device`, and the accounts it shares
-a device or an address with; `device_many_accounts` (3+ of your accounts on one
+per device in 24 hours, `new_device`, and the accounts it shares
+a device with; `device_many_accounts` (3+ of your accounts on one
 device within 24 hours) raises an allow to review. Maskbreak also keeps the
 account id encrypted so your console can show which accounts are linked. At
 sign-in, send it once the credential was accepted, or with `'event' => 'login'`
 and `loginSucceeded`: since 5 November 2026 a check with `event` `login`,
 `verification` or `password_change` whose `loginSucceeded` (or `succeeded`) is
 not `true` counts as a sign-in attempt, which adds nothing to the account's own
-devices or addresses.
+devices or connected accounts.
 
 ```php
 $result = $sentinel->evaluate([
@@ -322,28 +340,6 @@ $refuse = $sentinel->shouldBlock(
     static fn(\Sentinel\EvaluateResult $r): bool => $r->isSuspicious()
 );
 ```
-
-### Look up an arbitrary IP — no browser token needed
-
-For log enrichment, batch review, and screening server-to-server callers:
-
-```php
-$out = $sentinel->lookup('185.220.101.34');
-
-$out['verdict'];      // 'allow' | 'review' | 'block'
-$out['risk_score'];   // 0-100
-$out['signals'];      // ['vpn' => ..., 'proxied' => ..., 'tor' => ..., 'dch' => ...]
-$out['network'];      // ['asn' => ..., 'org' => ..., 'country' => ...]
-```
-
-`known === false` means our feeds hold no data for that address. It is **not** a
-clean bill of health — treating it as one turns every unlisted IP into a
-trusted one.
-
-Production bare-IP lookup checks cloud ranges and Tor exits, not live-visit
-VPN/proxy evidence. The legacy `vpn`/`proxied` keys do not prove those checks
-ran. Use browser-backed `evaluate()` for VPN/proxy checks. Parse client IPs
-through explicitly trusted proxies; never trust arbitrary forwarded headers.
 
 ## Check a sign-in
 
@@ -390,12 +386,6 @@ if ($mode === 'enforce' && (!$monthUsedUp || in_array('login', $verify, true))) 
 sign_in($user);   // your existing session code
 ```
 
-## Email and phone at signup
-
-With contact intelligence enabled, a visitor check can also evaluate an email address or phone number submitted with the signup. Inspect the returned contact fields and the overall decision in watch mode before enabling enforcement.
-
-[Contact fields and examples](https://maskbreak.com/api#email-phone-intelligence)
-
 ## Check your setup
 
 After you submit your form once, `setupStatus()` (`GET /v1/setup`) tells you
@@ -416,7 +406,7 @@ if ($setup['next_step'] !== null) {
 | `message` / `next_step` | What the latest check showed, and what to do next (`null` when nothing is left) |
 | `last_check_at`, `complete_checks`, `last_complete_at` | When the latest check arrived, how many complete ones did, and when the latest of those did |
 | `website` | `['confirmed', 'origin']`: the website the first complete check came from |
-| `script_seen` | `['origin', 'at']` where and when the page script last reported in, or `null` |
+| `script_seen` | Unverified page report (`['origin', 'at', 'verified' => false]`) matching an independently confirmed website, or `null`. Use a live check to verify installation. |
 | `site_id`, `key_type`, `docs` | Your site ID, which key made the call (`live` or `test`), and a link to the guide |
 
 It works with the live key and the test key, and returns the answer as the API
@@ -465,11 +455,11 @@ outage policy meanwhile.
 
 ## Frontend setup
 
-The server call needs the evidence the browser collector adds. One script on
-the page with your form loads both detection layers:
+One script loads the network and device checks. Replace `YOUR_SITE_ID` with
+the public site ID for this hostname from the [quick start](#quick-start).
 
 ```html
-<script async src="https://maskbreak.com/assets/sentinel.js"></script>
+<script async src="https://maskbreak.com/assets/sentinel.js" data-site="YOUR_SITE_ID"></script>
 ```
 
 Mark the forms you want enriched, with the class on the `<form>` itself (never
@@ -485,7 +475,7 @@ The collector adds these hidden inputs to marked forms:
 
 | Field | Layer | Send as |
 | --- | --- | --- |
-| `monocle` | Network (VPN, proxy, Tor, datacenter) | `token` |
+| `monocle` | Network (VPN, proxy, datacenter) | `token` |
 | `sentinel_fp` | Device (antidetect, automation, tampering) | `fingerprintEventId` |
 | `sentinel_probe` | Browser evidence for Mask ID | `browserProbe` |
 | `sentinel_tz` | Browser time zone | `tz` (optional) |
@@ -513,7 +503,7 @@ component and Route Handler), and the
 the script needs.
 
 This synchronous client forwards `token`, `fingerprintEventId`, `browserProbe`, `accountId`,
-`email` and, since 0.3.0, `tz`, `phone` and sign-in outcome fields. It does not expose
+`email` and, since 0.3.0, `tz` and sign-in outcome fields. It does not expose
 every REST operation and does not provide automatic retries or a circuit
 breaker. Full additive response fields remain in `raw`. An empty or missing
 `token` (outside the four account events), an input the API would ignore or
@@ -530,15 +520,14 @@ Responses carry `"test": true`; rules and exception pins can override decisions:
 ```php
 $sentinel->evaluate(['token' => 'test_vpn']);     // → review under default policy
 $sentinel->evaluate(['token' => 'test_clean']);   // → allow path
-// also: test_proxy, test_datacenter, test_tor
+// also: test_proxy, test_datacenter
 ```
 
-- **Email and phone:** Test keys and test tokens skip contact scoring and consume no daily contact checks.
 - **No account yet?** The public sandbox key `sk_test_sandbox` answers the same
   supported `test_*` tokens only — no signup or stored events. It has a separate
   rate limit, never runs live detection, and is not a production allowance.
 - **CI / staging with real traffic:** every account also has a personal
-  `sk_test_…` key (Settings → API keys) that runs the live detection (email and phone intelligence and the account network do not run
+  `sk_test_…` key (Settings → API keys) that runs the live detection (the account network does not run
   for it, and it adds nothing to `times_seen` or `linked_accounts`, which its
   answers leave out). Its events are stored flagged as test, kept out of your stats and never fire
   webhooks; its checks count toward the monthly allowance (the fixed `test_*`
@@ -561,7 +550,7 @@ matrix is not a claim that every interpreter was tested locally; inspect its run
 
 ## Rate limits
 
-Visitor checks (`evaluate()`) are counted per calendar month in UTC, with no hourly cap: **Free — 10,000 a month, no credit card**; paid plans from €29 a month ([pricing](https://maskbreak.com/pricing)). IP lookups (`lookup()`) have their own monthly allowance, 30× the plan's checks (300,000 on Free). A used-up month answers `429` with `code: "monthly_quota_exceeded"` and `Retry-After` until the 1st; there are no overage charges. At this limit, the examples log the refusal. Set `MASKBREAK_QUOTA_VERIFY_ACTIONS=checkout,account_recovery` on your server to require verification for those actions in enforce mode. Other actions continue unchecked.
+Visitor checks (`evaluate()`) are counted per calendar month in UTC, with no hourly cap: **Free — 10,000 a month, no credit card**; paid plans from €29 a month ([pricing](https://maskbreak.com/pricing)). A used-up month answers `429` with `code: "monthly_quota_exceeded"` and `Retry-After` until the 1st; there are no overage charges. At this limit, the examples log the refusal. Set `MASKBREAK_QUOTA_VERIFY_ACTIONS=checkout,account_recovery` on your server to require verification for those actions in enforce mode. Other actions continue unchecked.
 
 ## Related
 

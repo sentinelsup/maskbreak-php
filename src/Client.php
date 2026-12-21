@@ -27,17 +27,12 @@ namespace Sentinel;
  */
 class Client
 {
-    public const VERSION = '0.3.3';
+    public const VERSION = '0.4.0';
 
     private const DEFAULT_ENDPOINT = 'https://maskbreak.com';
     private const DEFAULT_TIMEOUT = 5.0;
 
-    /**
-     * The values `event` takes (login protection, since 23 October 2026). The
-     * API reads the name case-insensitively and ignores any other value without
-     * a word, so a typo such as "signin" would run the check without login
-     * protection: evaluate() refuses it instead (0.3.0).
-     */
+    /** Action labels recorded with a check. Reject unknown names before sending. */
     private const EVENTS = ['login', 'signup', 'password_change', 'verification', 'logout', 'account_change', 'checkout', 'account_recovery'];
 
     /**
@@ -47,21 +42,19 @@ class Client
      */
     private const TOKENLESS_EVENTS = ['password_change', 'verification', 'logout', 'account_change'];
 
-    /** Fields with a fixed list of values: the list, and what the API does with any other value. */
     private const CHOICES = [
-        'event' => [self::EVENTS, 'the API ignores any other value, and the check would run without login protection'],
-        'reason' => [['user', 'forgot', 'forced'], 'the API reads any other value as user'],
-        'verificationType' => [['email', 'sms', 'phone_call', 'app', 'push', 'security_key', 'captcha'], 'the API ignores any other value'],
-        'verifiedEvent' => [['login', 'signup', 'password_change', 'account_change'], 'the API ignores any other value'],
+        'event' => self::EVENTS,
+        'reason' => ['user', 'forgot', 'forced'],
+        'verificationType' => ['email', 'sms', 'phone_call', 'app', 'push', 'security_key', 'captcha'],
+        'verifiedEvent' => ['login', 'signup', 'password_change', 'account_change'],
     ];
 
     /** Only JSON booleans are accepted here. */
     private const BOOLEANS = ['loginSucceeded', 'succeeded', 'recordAgent'];
 
     /** The API reads these only when they are strings. */
-    private const STRINGS = ['tz', 'phone', 'userAgent', 'ip', 'browserProbe', 'siteId'];
+    private const STRINGS = ['tz', 'userAgent', 'ip', 'browserProbe', 'siteId'];
 
-    /** The API drops a longer session ID without a word (the device stands in for the session). */
     private const MAX_SESSION_ID = 256;
 
     /**
@@ -202,33 +195,27 @@ class Client
      *                                          line to PHP's error log (see warnMissingBrowserPart).
      *     @var string|int  $accountId          Optional account id, from your server-side session — enables
      *                                          multi-accounting detection and, with a live key, the
-     *                                          `account` object (account network). Login protection
-     *                                          needs it with `event`.
-     *     @var string      $email              Optional signup email. Adds `email.disposable`; with email
-     *                                          and phone intelligence on, also checked, score, risk and
-     *                                          signals. Never stored or logged.
+     *                                          `account` object (account network).
+     *     @var string      $email              Optional signup email for the disposable-domain check.
      *     @var string      $tz                 The visitor's IANA time zone (`tz` from Sentinel.collect(),
      *                                          or the form's sentinel_tz field). Adds `timezone` (0.3.0).
-     *     @var string      $phone              The visitor's phone number in international format; with
-     *                                          email and phone intelligence on, adds `phone` (0.3.0).
-     *     @var string      $event              Login protection (0.3.0): login, signup, password_change,
-     *                                          verification, logout, account_change, checkout or account_recovery.
+     *     @var string      $phone              Deprecated. Accepted for compatibility and never sent.
+     *     @var string      $event              Action label (login, signup, password_change,
+     *                                          verification, logout, account_change, checkout or account_recovery).
      *     @var bool        $loginSucceeded     With event login: whether the credential was right.
-     *     @var bool        $succeeded          With password_change or verification: whether it
-     *                                          succeeded (absent means pending).
-     *     @var string|int  $sessionId          With an event: your session ID, at most 256 characters.
-     *                                          Only a keyed hash of it leaves Maskbreak.
+     *     @var bool        $succeeded          Outcome of a login, password change or verification.
+     *                                          Takes precedence over loginSucceeded.
+     *     @var string|int  $sessionId          Session identifier forwarded for compatibility (at most 256 characters).
      *     @var string      $userAgent          The visitor's original User-Agent header.
      *     @var array       $agentRequest       Original host, signatureAgent, signatureInput and signature,
      *                                          optionally method and path, all strings.
      *     @var bool        $recordAgent        Count and record an otherwise silent tokenless agent match.
-     *     @var string      $ip                 With an event: the visitor's address as your server saw
-     *                                          it, used only when the network token gave none.
-     *     @var string      $reason             With password_change: user, forgot or forced.
-     *     @var string      $verificationType   With verification: email, sms, phone_call, app, push,
-     *                                          security_key or captcha.
-     *     @var string      $verifiedEvent      With verification: login, signup, password_change or
-     *                                          account_change.
+     *     @var string      $ip                 Visitor IP forwarded for compatibility. Does not determine the network verdict.
+     *     @var string      $reason             Password-change reason forwarded for compatibility (user, forgot or forced).
+     *     @var string      $verificationType   Verification method forwarded for compatibility
+     *                                          (email, sms, phone_call, app, push, security_key or captcha).
+     *     @var string      $verifiedEvent      Verified action forwarded for compatibility
+     *                                          (login, signup, password_change or account_change).
      * }
      *
      * @throws SentinelException on a missing, empty or whitespace-only token (outside the four
@@ -239,14 +226,14 @@ class Client
     {
         // Fixed lists first: the event decides whether the token may be left out.
         $picked = [];
-        foreach (self::CHOICES as $name => [$allowed, $otherwise]) {
+        foreach (self::CHOICES as $name => $allowed) {
             if (!self::given($input[$name] ?? null)) {
                 continue;
             }
             $value = is_string($input[$name]) ? strtolower(trim($input[$name])) : null;
             if ($value === null || !in_array($value, $allowed, true)) {
                 throw new SentinelException(
-                    'Sentinel::evaluate: ' . $name . ' must be one of ' . implode(', ', $allowed) . '; ' . $otherwise . '.'
+                    'Sentinel::evaluate: ' . $name . ' must be one of ' . implode(', ', $allowed) . '.'
                 );
             }
             $picked[$name] = $value;
@@ -275,6 +262,10 @@ class Client
             if (isset($input[$key]) && $input[$key] !== '') {
                 $payload[$key] = $input[$key];
             }
+        }
+        // Retain legacy validation without sending phone numbers.
+        if (self::given($input['phone'] ?? null) && !is_string($input['phone'])) {
+            throw new SentinelException('Sentinel::evaluate: phone must be a string.');
         }
         foreach (self::STRINGS as $key) {
             if (!self::given($input[$key] ?? null)) {
@@ -353,32 +344,6 @@ class Client
     }
 
     /**
-     * Look up an arbitrary public IP address — no browser token needed.
-     *
-     * Useful for log enrichment, batch scoring, and screening server-to-server
-     * callers. Has its own monthly allowance, 30x the plan's checks (no plan
-     * has an hourly limit since 2026-10-29).
-     *
-     * Note: `known === false` means our feeds hold no data for the address. It
-     * is NOT a clean bill of health.
-     *
-     * @return array<string,mixed> verdict, risk_score, known, signals, network, latency_ms.
-     *
-     * @throws SentinelException on a missing ip, network failure, timeout, or non-2xx.
-     */
-    public function lookup(string $ip): array
-    {
-        $ip = trim($ip);
-        if ($ip === '') {
-            throw new SentinelException(
-                'Sentinel::lookup: ip (public IPv4 or IPv6 address) is required'
-            );
-        }
-
-        return $this->request('GET', '/v1/lookup/' . rawurlencode($ip), null);
-    }
-
-    /**
      * Whether your integration's checks arrive complete, and what to fix next
      * (GET /v1/setup, since 0.3.0).
      *
@@ -399,7 +364,7 @@ class Client
      * @return array{status: string, complete: bool, message: string, next_step: string|null,
      *               last_check_at: string|null, complete_checks: int, last_complete_at: string|null,
      *               website: array{confirmed: bool, origin: string|null},
-     *               script_seen: array{origin: string, at: string}|null, site_id: string|null,
+     *               script_seen: array{origin: string, at: string, verified?: false}|null, site_id: string|null,
      *               key_type: string, docs: string}
      *
      * @throws SentinelException on network failure, timeout, or non-2xx.
@@ -496,7 +461,7 @@ class Client
         $body = null;
 
         if ($payload !== null) {
-            // A visitor's User-Agent (or a typed email or phone) can hold bytes
+            // A visitor's User-Agent (or a typed email) can hold bytes
             // that are not UTF-8, and plain json_encode() refuses the whole
             // payload then: such a request would answer an exception instead
             // of a check (0.3.0). Those bytes become U+FFFD instead.

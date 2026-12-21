@@ -20,6 +20,7 @@ $sentinel = new Client();   // reads MASKBREAK_API_KEY
 $result = null;
 try {
     $result = $sentinel->evaluate([
+        'event'              => 'signup',
         'token'              => $_POST['monocle'] ?? '',
         'fingerprintEventId' => $_POST['sentinel_fp'] ?? '',
         'tz'                 => $_POST['sentinel_tz'] ?? '',
