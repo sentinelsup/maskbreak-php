@@ -25,7 +25,7 @@ final class EvaluateResult
     /** @var string|null 2-letter country code. */
     public $country;
 
-    /** @var array<string,mixed> vpn, proxy, privacy_relay, datacenter, anonymous, tor, residential, service. */
+    /** @var array<string,mixed> vpn, proxy, privacy_relay, datacenter, anonymous, residential, service. */
     public $network;
 
     /** @var array<string,mixed> Device signals, populated when fingerprintEventId was sent (antidetect, antidetect_product, antidetect_confidence, antidetect_label, automation, automation_tool, emulator, virtual_machine, incognito, visitor_id, tampering_score, probe_signals). */
@@ -38,9 +38,8 @@ final class EvaluateResult
     public $reasons;
 
     /**
-     * @var array<string,mixed>|null {disposable: bool} — present only when an email was sent. With
-     *      email and phone intelligence on (since 23 October 2026) also checked, score, risk (low,
-     *      medium, high), signals and a few facts, or checked: false with why.
+     * @var array<string,mixed>|null {disposable: bool} when an email was sent.
+     *      Historical responses may contain additional fields.
      */
     public $email;
 
@@ -60,19 +59,20 @@ final class EvaluateResult
     public $raw;
 
     /**
-     * @var array<string,mixed>|null Historical login score from before the provider was retired.
+     * @var array<string,mixed>|null Historical login score.
+     * @deprecated Retained for compatibility.
      */
     public $accountTakeover;
 
     /**
      * @var array<string,mixed>|null Historical account-event provider response.
+     * @deprecated Retained for compatibility.
      */
     public $accountEvent;
 
     /**
-     * @var array<string,mixed>|null Email and phone intelligence (since 0.3.0): present when a phone
-     *      was sent. {checked: true, score, risk, signals, valid, line_type, carrier, country, ...}
-     *      or {checked: false, why}.
+     * @var array<string,mixed>|null Historical response field.
+     * @deprecated Retained for compatibility.
      */
     public $phone;
 
@@ -202,13 +202,6 @@ final class EvaluateResult
     {
         $val = $this->device['automation_tool'] ?? null;
         return is_string($val) && $val !== '' ? $val : null;
-    }
-
-    /** Desktop Chromium extension availability, for context only. */
-    public function botAntiDetectChrome(): ?string
-    {
-        $val = $this->device['bot_anti_detect_chrome'] ?? null;
-        return in_array($val, ['has_extension', 'no_extension', 'unavailable'], true) ? $val : null;
     }
 
     /**

@@ -353,26 +353,9 @@ check('shouldBlock honours a custom predicate', function (): void {
     assertSameValue(true, $strict);
 });
 
-// ── lookup() ────────────────────────────────────────────────────────────────
-
-check('lookup rejects an empty ip', function (): void {
-    $client = new StubClient([]);
-    assertThrows('ip (public IPv4 or IPv6 address) is required', function () use ($client): void {
-        $client->lookup('   ');
-    });
+check('retired address method is absent', function (): void {
+    assertSameValue(false, method_exists(Client::class, 'lookup'));
 });
-
-check('lookup GETs the url-encoded address', function (): void {
-    $client = new StubClient(['verdict' => 'block', 'known' => true]);
-    $out = $client->lookup(' 2001:db8::1 ');
-
-    assertSameValue('GET', $client->lastMethod);
-    assertSameValue('/v1/lookup/2001%3Adb8%3A%3A1', $client->lastPath,
-        'the address must be trimmed and url-encoded');
-    assertSameValue(null, $client->lastPayload, 'lookup must not send a body');
-    assertSameValue('block', $out['verdict']);
-});
-
 // ── Error mapping ───────────────────────────────────────────────────────────
 
 check('non-2xx raises SentinelException carrying status and body', function (): void {
@@ -388,7 +371,7 @@ check('non-2xx raises SentinelException carrying status and body', function (): 
     throw new \RuntimeException('expected SentinelException');
 });
 
-// ── 0.3.0: login protection, phone and tz; account events; the warning; setupStatus() ──
+// ── 0.3.0: sign-in outcomes and time zones; account events; the warning; setupStatus() ──
 
 /** A process that has not written the missing-browser-part warning yet. */
 function resetMissingBrowserPartWarning(): void
@@ -403,7 +386,7 @@ function resetMissingBrowserPartWarning(): void
 check('evaluate sends each new field under its API name, only when given', function (): void {
     $full = [
         'token' => 'tok', 'fingerprintEventId' => 'evt', 'accountId' => 'u_42', 'email' => 'a@example.com',
-        'tz' => 'Europe/Tallinn', 'phone' => '+44 20 7946 0958', 'userAgent' => 'Mozilla/5.0 (X11)',
+        'tz' => 'Europe/Tallinn', 'userAgent' => 'Mozilla/5.0 (X11)',
         'ip' => '81.20.33.4', 'event' => 'login', 'loginSucceeded' => true, 'succeeded' => false,
         'sessionId' => 'sess_1', 'reason' => 'forgot', 'verificationType' => 'sms', 'verifiedEvent' => 'login',
     ];
@@ -467,9 +450,9 @@ check('the fixed-list fields are read like the API reads them, and sent in its s
 
 check('a value the API would ignore or misread is refused before anything is sent', function (): void {
     $cases = [
-        [['event' => 'signin'], 'event must be one of login, signup, password_change, verification, logout, account_change, checkout, account_recovery; the API ignores any other value'],
+        [['event' => 'signin'], 'event must be one of login, signup, password_change, verification, logout, account_change, checkout, account_recovery.'],
         [['event' => 42], 'event must be one of'],
-        [['event' => 'login', 'reason' => 'expired'], 'reason must be one of user, forgot, forced; the API reads any other value as user'],
+        [['event' => 'login', 'reason' => 'expired'], 'reason must be one of user, forgot, forced.'],
         [['event' => 'verification', 'verificationType' => 'totp'], 'verificationType must be one of email, sms, phone_call, app, push, security_key, captcha'],
         [['event' => 'verification', 'verifiedEvent' => 'checkout'], 'verifiedEvent must be one of login, signup, password_change, account_change'],
         [['event' => 'login', 'loginSucceeded' => 'true'], 'loginSucceeded must be true or false'],
@@ -620,10 +603,11 @@ check('the warning goes to PHP\'s error log, nowhere else', function (): void {
 
 check('setupStatus GETs /v1/setup with no body and returns the answer as is', function (): void {
     $answer = [
-        'status' => 'missing_device', 'complete' => false, 'message' => 'A check arrived, but the browser part is missing.',
+        'status' => 'missing_device', 'complete' => true, 'message' => 'A check arrived, but the browser part is missing.',
         'next_step' => 'Send sentinel_fp as fingerprintEventId.', 'last_check_at' => '2026-10-27T10:00:00.000Z',
-        'complete_checks' => 0, 'last_complete_at' => null, 'website' => ['confirmed' => false, 'origin' => null],
-        'script_seen' => ['origin' => 'https://shop.example', 'at' => '2026-10-27T09:59:00.000Z'],
+        'complete_checks' => 1, 'last_complete_at' => '2026-10-27T09:51:00.000Z',
+        'website' => ['confirmed' => true, 'origin' => 'https://shop.example'],
+        'script_seen' => ['origin' => 'https://shop.example', 'at' => '2026-10-27T09:59:00.000Z', 'verified' => false],
         'site_id' => 'site_0123456789abcdef', 'key_type' => 'live', 'docs' => 'https://maskbreak.com/integrate.md', 'future_field' => 1,
     ];
     $client = new StubClient($answer);
@@ -637,7 +621,24 @@ check('setupStatus GETs /v1/setup with no body and returns the answer as is', fu
     });
 });
 
-check('the new answer fields land on the result', function (): void {
+check('legacy phone numbers stay out of requests while email and phone_call verification work', function (): void {
+    $client = new StubClient(['decision' => 'allow'], 200, false);
+    $expected = ['email' => 'a@example.com', 'event' => 'verification', 'verificationType' => 'phone_call'];
+    $client->evaluate($expected + ['phone' => '+44 20 7946 0958']);
+    assertSameValue($expected, $client->lastPayload);
+});
+
+check('a current login reports the disposable-domain result without provider scores', function (): void {
+    $email = ['disposable' => true, 'checked' => false, 'why' => 'not_available'];
+    $client = new StubClient(['decision' => 'review', 'reasons' => ['disposable_email'], 'email' => $email], 200, false);
+    $result = $client->evaluate(['token' => 'tok', 'event' => 'login', 'loginSucceeded' => false,
+        'accountId' => 'u', 'email' => 'a@example.com']);
+    assertSameValue($email, $result->email);
+    assertSameValue(true, $result->isDisposableEmail());
+    assertSameValue([null, null, null], [$result->accountTakeover, $result->accountEvent, $result->phone]);
+});
+
+check('historical answer fields land on the result', function (): void {
     $result = new EvaluateResult([
         'decision' => 'review', 'reasons' => ['account_takeover_risk', 'phone_high_risk'], 'degraded' => true,
         'account_takeover' => ['checked' => true, 'score' => 91, 'risk' => 'high', 'signals' => ['new_location']],
@@ -666,8 +667,8 @@ check('the new answer fields land on the result', function (): void {
     assertSameValue(true, $sandbox->isBlocked(), 'a sandbox answer still counts as blocked');
 });
 
-check('the client says 0.3.3', function (): void {
-    assertSameValue('0.3.3', Client::VERSION);
+check('the client says 0.4.0', function (): void {
+    assertSameValue('0.4.0', Client::VERSION);
 });
 
 echo "\n{$passed} passed, {$failed} failed\n";
