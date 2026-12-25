@@ -58,6 +58,20 @@ try {
             $passed++;
         }
     }
+    // The limit covers the whole answer, also one that arrives in small pieces.
+    if ($client('steady')->evaluate(['token' => 'fixture'])->decision !== 'allow') {
+        throw new RuntimeException('An answer in pieces must be put together');
+    }
+    $started = microtime(true);
+    try {
+        $client('slow')->evaluate(['token' => 'fixture']);
+        throw new RuntimeException('slow: expected SentinelException, got a successful result');
+    } catch (Sentinel\SentinelException $e) {
+        if (strpos($e->getMessage(), 'timed out after 2s') === false || microtime(true) - $started > 3) {
+            throw new RuntimeException('The limit of two seconds must hold: ' . $e->getMessage() . ' after ' . (microtime(true) - $started) . ' s');
+        }
+    }
+    $passed += 2;
     // A User-Agent with bytes that are not UTF-8 (bots send them) still gets a check.
     $echo = $client('echo')->evaluate(['token' => 'fixture', 'fingerprintEventId' => 'evt', 'event' => 'login',
         'accountId' => 'u', 'loginSucceeded' => false, 'userAgent' => "Bot\xff\xfe/1.0"]);

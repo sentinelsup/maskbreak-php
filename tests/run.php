@@ -406,18 +406,30 @@ check('evaluate sends each new field under its API name, only when given', funct
 check('evaluate forwards the loader evidence and reads Mask ID only from the response', function (): void {
     $evidence = ['token' => 'tok', 'fingerprintEventId' => 'evt', 'browserProbe' => 'sealed', 'siteId' => 'site'];
     foreach (['graphics', 'browser'] as $basis) {
-        $device = ['mask_id' => 'mid_0123456789abcdefghij-_', 'mask_id_basis' => $basis, 'mask_id_times_seen' => 2, 'times_seen' => 1];
+        $exact = $basis === 'graphics';
+        $device = ['mask_id' => 'mid_0123456789abcdefghij-_', 'mask_id_basis' => $basis, 'mask_id_exact' => $exact, 'mask_id_times_seen' => 2, 'times_seen' => 1];
+        if ($exact) {
+            $device['mask_id_browsers'] = ['Chrome', 'Safari'];
+        }
         $client = new StubClient(['decision' => 'allow', 'device' => $device]);
         $result = $client->evaluate($evidence + ['maskId' => 'forged', 'mask_id' => 'forged', 'mask_id_times_seen' => 9]);
         assertSameValue($evidence, $client->lastPayload);
         assertSameValue($device['mask_id'], $result->maskId());
         assertSameValue($basis, $result->maskIdBasis());
+        assertSameValue($exact, $result->maskIdExact());
+        assertSameValue($exact ? ['Chrome', 'Safari'] : [], $result->maskIdBrowsers());
         assertSameValue(2, $result->maskIdTimesSeen());
     }
-    foreach ([[], ['mask_id' => 'mid_short', 'mask_id_basis' => 'unknown'], ['mask_id' => 1, 'mask_id_basis' => []]] as $device) {
+    foreach ([
+        [],
+        ['mask_id' => 'mid_short', 'mask_id_basis' => 'unknown', 'mask_id_exact' => 'yes'],
+        ['mask_id' => 1, 'mask_id_basis' => [], 'mask_id_exact' => 1, 'mask_id_browsers' => 'Chrome'],
+    ] as $device) {
         $result = new EvaluateResult(['device' => $device]);
         assertSameValue(null, $result->maskId());
         assertSameValue(null, $result->maskIdBasis());
+        assertSameValue(null, $result->maskIdExact());
+        assertSameValue([], $result->maskIdBrowsers());
         assertSameValue(null, $result->maskIdTimesSeen());
     }
     foreach ([0, -1, 1.5, true, '2'] as $invalid) {
@@ -667,8 +679,8 @@ check('historical answer fields land on the result', function (): void {
     assertSameValue(true, $sandbox->isBlocked(), 'a sandbox answer still counts as blocked');
 });
 
-check('the client says 0.4.0', function (): void {
-    assertSameValue('0.4.0', Client::VERSION);
+check('the client says 0.4.1', function (): void {
+    assertSameValue('0.4.1', Client::VERSION);
 });
 
 echo "\n{$passed} passed, {$failed} failed\n";
