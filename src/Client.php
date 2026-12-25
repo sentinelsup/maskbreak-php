@@ -27,7 +27,7 @@ namespace Sentinel;
  */
 class Client
 {
-    public const VERSION = '0.4.0';
+    public const VERSION = '0.4.1';
 
     private const DEFAULT_ENDPOINT = 'https://maskbreak.com';
     private const DEFAULT_TIMEOUT = 5.0;
@@ -190,7 +190,7 @@ class Client
      *                                          for the account events password_change, verification,
      *                                          logout and account_change (0.3.0). A token that is only
      *                                          whitespace counts as missing, as the API reads it (0.3.2).
-     *     @var string      $fingerprintEventId Optional device event id for device signals. Without it
+     *     @var string      $fingerprintEventId Result of the device check (sentinel_fp in a form). Without it
      *                                          the check has no browser part, and the SDK writes one
      *                                          line to PHP's error log (see warnMissingBrowserPart).
      *     @var string|int  $accountId          Optional account id, from your server-side session — enables
@@ -354,8 +354,8 @@ class Client
      * `status` is what the latest check showed: waiting (no check in the last 7 days, and none complete before),
      * complete (both parts, live key), missing_network (no network token),
      * network_unavailable (a token that could not be read), missing_device (no
-     * browser event id), device_unavailable (a browser event that could not be
-     * verified), test_mode (a test token, or the test key without both parts),
+     * device check result), device_unavailable (a result that could not be
+     * read), test_mode (a test token, or the test key without both parts),
      * test_complete (the test key with both parts: swap in the live key),
      * ip_restricted, rate_limited (an hourly limit; no account has one since
      * 2026-10-29), monthly_quota_exceeded (this month's checks are used up,
@@ -602,20 +602,28 @@ class Client
             ],
         ]);
 
+        $ends = hrtime(true) / 1e9 + $this->timeout;
         $stream = @fopen($url, 'rb', false, $context);
         if ($stream === false) {
             throw new SentinelException('Sentinel: network error — request to ' . $url . ' failed');
         }
 
         try {
-            $raw = @stream_get_contents($stream);
-            $metadata = stream_get_meta_data($stream);
-            if (!empty($metadata['timed_out'])) {
-                throw new SentinelException('Sentinel: request timed out after ' . $this->timeout . 's');
-            }
-            if ($raw === false) {
-                throw new SentinelException('Sentinel: could not read HTTP response body');
-            }
+            $raw = '';
+            do {
+                // PHP starts its limit again with every packet. Each one only gets the time that is left.
+                $left = max(0.001, $ends - hrtime(true) / 1e9);
+                stream_set_timeout($stream, (int) $left, (int) (fmod($left, 1) * 1e6));
+                $part = @fread($stream, 65536);
+                $metadata = stream_get_meta_data($stream);
+                if (!empty($metadata['timed_out']) || ($part !== '' && hrtime(true) / 1e9 > $ends)) {
+                    throw new SentinelException('Sentinel: request timed out after ' . $this->timeout . 's');
+                }
+                if ($part === false) {
+                    throw new SentinelException('Sentinel: could not read HTTP response body');
+                }
+                $raw .= $part;
+            } while (!feof($stream));
             // Per-stream headers work on PHP 7.4 through 8.5 without the
             // deprecated, scope-sensitive $http_response_header variable.
             $responseHeaders = $metadata['wrapper_data'] ?? null;

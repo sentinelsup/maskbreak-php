@@ -7,7 +7,16 @@ $bodies = [
     'list' => '[]', 'scalar' => '42', 'missing' => '{}',
     'unknown' => '{"decision":"unexpected"}',
 ];
-if ($case === 'setup') {
+if ($case === 'slow' || $case === 'steady') {
+    // An answer that arrives in small pieces.
+    ob_implicit_flush(true);
+    while (ob_get_level() > 0) { ob_end_flush(); }
+    foreach (str_split('{"decision":"allow"}', 1) as $piece) {
+        echo $piece;
+        flush();
+        usleep($case === 'slow' ? 200000 : 2000);
+    }
+} elseif ($case === 'setup') {
     // What the SDK sent, so the test can check the method, path and key header.
     echo json_encode(['status' => 'waiting', 'complete' => false, 'method' => $_SERVER['REQUEST_METHOD'],
         'path' => parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH), 'auth' => $_SERVER['HTTP_AUTHORIZATION'] ?? null,

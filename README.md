@@ -141,6 +141,13 @@ the older `SENTINEL_KEY` and `SENTINEL_API_KEY` names are still read as fallback
 
 ## What's new
 
+### 0.4.1
+
+- Without the cURL extension, the time limit now holds for the whole answer.
+  Before, it started again with every piece of it.
+- `maskIdExact()` and `maskIdBrowsers()` read the two newer fields of a
+  [Mask ID](#mask-id).
+
 ### 0.4.0
 
 - Pass `browserProbe` alongside `token` and `fingerprintEventId` for Mask ID.
@@ -194,8 +201,7 @@ Use `checkout` or `account_recovery` as the event on a browser-backed check. The
 `evaluate()` returns an `EvaluateResult`:
 
 ```php
-$result->decision;            // 'allow' | 'review' | 'block' — route on this
-$result->riskScore;           // 0-100
+$result->decision;            // 'allow' | 'review' (challenge) | 'block' — route on this
 $result->reasons;             // ['vpn_detected', 'disposable_email', ...]
 $result->network;             // ['vpn' => true, 'proxy' => false, ...]
 $result->device;              // populated when fingerprintEventId was sent
@@ -223,6 +229,10 @@ $result->antidetectConfidence(); // 'confirmed' | 'likely' | null
 $result->antidetectLabel();     // e.g. 'Antidetect browser "AdsPower" detected', or null
 ```
 
+`$result->riskScore` and the API fields `risk_score`, `policy_score` and
+`device.tampering_score` are deprecated. The fields leave API answers on
+31 March 2027. Use `decision` and `reasons`.
+
 The API contract is additive, so `raw` always holds the full payload — new
 server-side fields are reachable without upgrading the package.
 
@@ -232,10 +242,15 @@ The standard loader includes Mask ID on every eligible live check.
 Pass `token`, `fingerprintEventId` and the unchanged `browserProbe` from
 `Sentinel.collect()` to `evaluate()`. Read
 `$result->maskId()` and `$result->maskIdBasis()`. Both return `null` if device
-evidence is unavailable. A `graphics` profile can
-match across browsers. The `browser` fallback is browser-specific. Compare
-IDs only within one workspace, project and HTTPS origin. Similar devices
-can match, so never use Mask ID to authorize a visitor.
+evidence is unavailable. An ID from `graphics` can match across browsers. The
+`browser` fallback is browser-specific. Compare IDs only within one workspace,
+project and HTTPS origin.
+
+`$result->maskIdExact()` is `true` when the ID stands for one computer or
+phone, whichever browser it uses. `$result->maskIdBrowsers()` then lists the
+browsers seen on it, such as `['Chrome', 'Safari']`. When it is `false`,
+similar devices can share the ID. Several people can use one device, so never
+use Mask ID to authorize a visitor.
 
 `$result->maskIdTimesSeen()` counts verified visits with this Mask ID in
 the past 90 days, including this visit. Each event counts once, even on
@@ -307,8 +322,8 @@ if ($result !== null && $result->decision === 'review') {
 Pass the account id once the user is known (from your server-side session, never
 a form field) and device-to-account linking turns on when browser device evidence
 is also supplied. Account linking is per-customer and stored as keyed hashes
-(`linked_accounts`); device `first_seen`/`times_seen` history is not
-customer-scoped. With a live key the response also carries `$result->account`
+(`linked_accounts`), and since 24 December 2026 device `first_seen`/`times_seen`
+history is per customer too. With a live key the response also carries `$result->account`
 (the account network, since 18 October 2026): devices per account, your accounts
 per device in 24 hours, `new_device`, and the accounts it shares
 a device with; `device_many_accounts` (3+ of your accounts on one
@@ -401,7 +416,7 @@ if ($setup['next_step'] !== null) {
 
 | Key | What it says |
 | --- | --- |
-| `status` | What the latest check showed: `waiting` (no check in the last 7 days, and none complete before), `complete` (both parts, live key), `missing_network` (no network token), `network_unavailable` (a token that could not be read), `missing_device` (no browser event id), `device_unavailable` (a browser event that could not be verified), `test_mode` (a test token, or the test key without both parts), `test_complete` (the test key with both parts: swap in the live key), `ip_restricted`, `rate_limited` (an hourly limit; no account has one since 29 October 2026), `monthly_quota_exceeded` (this month's checks are used up: `next_step` links to the plan that raises the allowance) or `request_failed` |
+| `status` | What the latest check showed: `waiting` (no check in the last 7 days, and none complete before), `complete` (both parts, live key), `missing_network` (no network token), `network_unavailable` (a token that could not be read), `missing_device` (no device check result), `device_unavailable` (a result that could not be read), `test_mode` (a test token, or the test key without both parts), `test_complete` (the test key with both parts: swap in the live key), `ip_restricted`, `rate_limited` (an hourly limit; no account has one since 29 October 2026), `monthly_quota_exceeded` (this month's checks are used up: `next_step` links to the plan that raises the allowance) or `request_failed` |
 | `complete` | At least one complete live-key check has arrived |
 | `message` / `next_step` | What the latest check showed, and what to do next (`null` when nothing is left) |
 | `last_check_at`, `complete_checks`, `last_complete_at` | When the latest check arrived, how many complete ones did, and when the latest of those did |
@@ -481,7 +496,7 @@ The collector adds these hidden inputs to marked forms:
 | `sentinel_tz` | Browser time zone | `tz` (optional) |
 
 The device layer degrades to null rather than failing, so a blocked
-fingerprinting request evaluates network-only instead of erroring. A form your
+device check evaluates network-only instead of erroring. A form your
 JavaScript submits (fetch, React, Next.js, Vue) sends `Sentinel.collect()`'s
 result with its own data instead; the quick start reads that JSON too. Check
 that the script is there, and never hold the form because of it:

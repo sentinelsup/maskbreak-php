@@ -126,12 +126,10 @@ add_action('woocommerce_after_checkout_validation', static function ($data, $err
                 return;
             }
             $order->update_meta_data('_sentinel_decision', 'review');
-            $order->update_meta_data('_sentinel_risk_score', (string) $result->riskScore);
             $order->update_meta_data('_sentinel_reasons', implode(',', $result->reasons));
             $order->add_order_note(sprintf(
-                /* translators: 1: risk score, 2: comma-separated reason codes */
-                __('Sentinel flagged this order for review (score %1$d): %2$s', 'sentinel'),
-                (int) $result->riskScore,
+                /* translators: %s: comma-separated reason codes */
+                __('Sentinel flagged this order for review: %s', 'sentinel'),
                 implode(', ', $result->reasons)
             ));
             $order->save();

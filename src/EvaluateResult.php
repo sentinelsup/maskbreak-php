@@ -13,10 +13,13 @@ namespace Sentinel;
  */
 final class EvaluateResult
 {
-    /** @var string|null 'allow' | 'review' | 'block' — route on this. */
+    /** @var string|null 'allow' | 'review' (challenge: ask for one more step) | 'block' — route on this. */
     public $decision;
 
-    /** @var int|null 0-100 weighted risk score. */
+    /**
+     * @var int|null 0-100.
+     * @deprecated risk_score leaves the API on 31 March 2027. Use $decision and $reasons.
+     */
     public $riskScore;
 
     /** @var string|null */
@@ -28,7 +31,7 @@ final class EvaluateResult
     /** @var array<string,mixed> vpn, proxy, privacy_relay, datacenter, anonymous, residential, service. */
     public $network;
 
-    /** @var array<string,mixed> Device signals, populated when fingerprintEventId was sent (antidetect, antidetect_product, antidetect_confidence, antidetect_label, automation, automation_tool, emulator, virtual_machine, incognito, visitor_id, tampering_score, probe_signals). */
+    /** @var array<string,mixed> Device signals, populated when fingerprintEventId was sent (antidetect, antidetect_product, antidetect_confidence, antidetect_label, automation, automation_tool, emulator, virtual_machine, incognito, visitor_id, probe_signals). */
     public $device;
 
     /** @var array<string,mixed>|null Matched agent and the evidence behind the match. */
@@ -221,11 +224,29 @@ final class EvaluateResult
         return is_string($val) && preg_match('/\Amid_[A-Za-z0-9_-]{22}\z/', $val) ? $val : null;
     }
 
-    /** Graphics profiles can match across browsers. The fallback is browser-specific. */
+    /** An ID from graphics can match across browsers. The fallback is browser-specific. */
     public function maskIdBasis(): ?string
     {
         $val = $this->device['mask_id_basis'] ?? null;
         return in_array($val, ['graphics', 'browser'], true) ? $val : null;
+    }
+
+    /** True when the ID stands for one computer or phone, whichever browser it uses. False when similar devices can share it. */
+    public function maskIdExact(): ?bool
+    {
+        $val = $this->device['mask_id_exact'] ?? null;
+        return is_bool($val) ? $val : null;
+    }
+
+    /**
+     * Browsers and antidetect browsers seen on this device in the past 90 days, with an exact ID only.
+     *
+     * @return list<string>
+     */
+    public function maskIdBrowsers(): array
+    {
+        $val = $this->device['mask_id_browsers'] ?? null;
+        return is_array($val) ? array_values(array_filter($val, 'is_string')) : [];
     }
 
     /** Distinct verified visits with this Mask ID in the past 90 days, including this visit. */
