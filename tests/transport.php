@@ -44,13 +44,18 @@ try {
         throw new RuntimeException('Valid/additive response mapping regressed');
     }
     $passed = 1;
-    foreach (['empty', 'html', 'null', 'list', 'scalar', 'missing', 'unknown', 'error', 'redirect'] as $case) {
+    $httpErrors = ['unauthorized' => [401, 'Invalid Key.'], 'error' => [429, 'Try later']];
+    foreach (['empty', 'html', 'null', 'list', 'scalar', 'missing', 'unknown', 'redirect', ...array_keys($httpErrors)] as $case) {
         try {
             $client($case)->evaluate(['token' => 'fixture']);
             throw new RuntimeException($case . ': expected SentinelException, got a successful result');
         } catch (Sentinel\SentinelException $e) {
-            if ($case === 'error' && ($e->getStatus() !== 429 || $e->getBody() !== ['error' => 'Try later'])) {
-                throw new RuntimeException('HTTP error status/body lost');
+            if (isset($httpErrors[$case])) {
+                [$status, $message] = $httpErrors[$case];
+                if ($e->getStatus() !== $status || $e->getBody() !== ['error' => $message]
+                    || $e->getMessage() !== "Sentinel: API returned $status — $message") {
+                    throw new RuntimeException($case . ': HTTP error status, body or message lost', 0, $e);
+                }
             }
             if ($case === 'redirect' && $e->getStatus() !== 302) {
                 throw new RuntimeException('Redirect must not be followed');
@@ -72,6 +77,43 @@ try {
         }
     }
     $passed += 2;
+    // A server that speaks HTTP/1.1 sends such an answer in chunks, which PHP's own test server never does.
+    $chunked = stream_socket_server('tcp://127.0.0.1:0');
+    $port = stream_socket_get_name($chunked, false);
+    fclose($chunked);
+    $slow = proc_open([PHP_BINARY, '-r', '
+        $server = stream_socket_server("tcp://" . $argv[1]);
+        while ($c = @stream_socket_accept($server, 10)) {
+            $request = (string) fgets($c);
+            if ($request === "") { fclose($c); continue; }
+            $chunks = strpos($request, "HTTP/1.1") !== false;
+            fwrite($c, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n" . ($chunks ? "Transfer-Encoding: chunked\r\n" : "") . "\r\n");
+            foreach (str_split(str_pad("{\"decision\":\"allow\"", 40) . "}", 2) as $part) {
+                if (@fwrite($c, $chunks ? dechex(strlen($part)) . "\r\n" . $part . "\r\n" : $part) === false) break;
+                usleep(250000);
+            }
+            if ($chunks) @fwrite($c, "0\r\n\r\n");
+            fclose($c);
+        }', $port], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $none);
+    try {
+        for ($i = 0; $i < 100 && ($probe = @stream_socket_client('tcp://' . $port, $errno, $error, 0.1)) === false; $i++) {
+            usleep(10000);
+        }
+        fclose($probe);
+        $started = microtime(true);
+        try {
+            (new Sentinel\Client('sk_test_fixture', 'http://' . $port, 1.0, false, false))->evaluate(['token' => 'fixture']);
+            throw new RuntimeException('chunks: expected SentinelException, got a successful result');
+        } catch (Sentinel\SentinelException $e) {
+            if (strpos($e->getMessage(), 'timed out after 1') === false || microtime(true) - $started > 2) {
+                throw new RuntimeException('The limit of one second must hold for chunks: ' . $e->getMessage() . ' after ' . (microtime(true) - $started) . ' s');
+            }
+        }
+    } finally {
+        proc_terminate($slow);
+        proc_close($slow);
+    }
+    $passed++;
     // A User-Agent with bytes that are not UTF-8 (bots send them) still gets a check.
     $echo = $client('echo')->evaluate(['token' => 'fixture', 'fingerprintEventId' => 'evt', 'event' => 'login',
         'accountId' => 'u', 'loginSucceeded' => false, 'userAgent' => "Bot\xff\xfe/1.0"]);

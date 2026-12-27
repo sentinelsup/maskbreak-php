@@ -68,7 +68,7 @@ require 'vendor/autoload.php';
 $sentinel = new \Sentinel\Client();   // reads MASKBREAK_API_KEY from the environment
 
 // Start in watch mode: log Maskbreak's answer and let everyone through.
-// When Events look right, set MASKBREAK_MODE=enforce and redeploy.
+// When the Visit log looks right, set MASKBREAK_MODE=enforce and redeploy.
 $mode = getenv('MASKBREAK_MODE') ?: 'watch';
 
 // evaluate() refuses to send without the network token. In watch mode a
@@ -123,7 +123,7 @@ if ($mode === 'enforce' && $decision !== 'allow' && $decision !== 'unchecked') {
 
 **3. Submit your form once.** Run your app where you can open the page, on
 your computer or on your site, and submit the form once. The first check then
-appears in the dashboard (Integration tab and Events), and
+appears in the dashboard (Get started page and Visit log), and
 [`$sentinel->setupStatus()`](#check-your-setup) says whether it arrived
 complete and what to fix.
 
@@ -140,6 +140,13 @@ Since v0.1.3, `new \Sentinel\Client()` without a key reads `MASKBREAK_API_KEY`;
 the older `SENTINEL_KEY` and `SENTINEL_API_KEY` names are still read as fallbacks.
 
 ## What's new
+
+### 0.4.2
+
+- Without cURL, a slow, chunked response could keep a request open past
+  its timeout. The client now requests an unchunked response.
+- The WooCommerce example starts a fresh check when a shopper retries
+  after a checkout error.
 
 ### 0.4.1
 
@@ -159,7 +166,7 @@ the older `SENTINEL_KEY` and `SENTINEL_API_KEY` names are still read as fallback
 
 ### 0.3.3
 
-Use `checkout` or `account_recovery` as the event on a browser-backed check. The Events dashboard and CSV export can filter checks by these actions. Set the event from the handler processing the request.
+Use `checkout` or `account_recovery` as the event on a browser-backed check. The Visit log and its CSV export can filter checks by these actions. Set the event from the handler processing the request.
 
 ### 0.3.2
 
@@ -470,30 +477,9 @@ outage policy meanwhile.
 
 ## Frontend setup
 
-One script loads the network and device checks. Replace `YOUR_SITE_ID` with
-the public site ID for this hostname from the [quick start](#quick-start).
-
-```html
-<script async src="https://maskbreak.com/assets/sentinel.js" data-site="YOUR_SITE_ID"></script>
-```
-
-Mark the forms you want enriched, with the class on the `<form>` itself (never
-on an input); unrelated forms are not automatically enrolled:
-
-```html
-<form class="monocle-enriched" method="post">
-  <!-- your fields -->
-</form>
-```
-
-The collector adds these hidden inputs to marked forms:
-
-| Field | Layer | Send as |
-| --- | --- | --- |
-| `monocle` | Network (VPN, proxy, datacenter) | `token` |
-| `sentinel_fp` | Device (antidetect, automation, tampering) | `fingerprintEventId` |
-| `sentinel_probe` | Browser evidence for Mask ID | `browserProbe` |
-| `sentinel_tz` | Browser time zone | `tz` (optional) |
+See the [quick start](#quick-start) for the script, CSP settings, POST form
+and field mappings. Only marked forms get hidden fields. Put
+`class="monocle-enriched"` on the `<form>` itself, never on an input.
 
 The device layer degrades to null rather than failing, so a blocked
 device check evaluates network-only instead of erroring. A form your

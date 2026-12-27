@@ -7,9 +7,8 @@ namespace Sentinel;
 /**
  * Structured response from POST /v1/evaluate.
  *
- * Field names mirror the JSON exactly so the raw payload stays readable, and
- * `$raw` always holds the untouched response — the API contract is additive,
- * so anything added server-side is reachable without an SDK upgrade.
+ * `$raw` keeps the decoded response unchanged, so new API fields are
+ * available without an SDK upgrade.
  */
 final class EvaluateResult
 {

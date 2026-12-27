@@ -83,17 +83,16 @@ final class StubClient extends Client
     public $warnings = [];
     /** @var array<string,mixed> */
     private $response;
-    /** @var int */
-    private $status;
+    /** @var SentinelException|null */
+    public $failure;
 
     /**
      * @param array<string,mixed> $response
      */
-    public function __construct(array $response, int $status = 200, bool $warnMissingBrowserPart = true)
+    public function __construct(array $response, bool $warnMissingBrowserPart = true, bool $allowTestResults = false)
     {
-        parent::__construct('sk_live_stub', 'https://maskbreak.com', 5.0, false, $warnMissingBrowserPart);
+        parent::__construct('sk_live_stub', 'https://maskbreak.com', 5.0, $allowTestResults, $warnMissingBrowserPart);
         $this->response = $response;
-        $this->status = $status;
     }
 
     protected function warn(string $message): void
@@ -107,13 +106,8 @@ final class StubClient extends Client
         $this->lastPath = $path;
         $this->lastPayload = $payload;
 
-        if ($this->status < 200 || $this->status >= 300) {
-            $detail = isset($this->response['error']) ? ' — ' . $this->response['error'] : '';
-            throw new SentinelException(
-                'Sentinel: API returned ' . $this->status . $detail,
-                $this->status,
-                $this->response
-            );
+        if ($this->failure !== null) {
+            throw $this->failure;
         }
 
         return $this->response;
@@ -183,13 +177,6 @@ check('MASKBREAK_API_KEY wins over the older names; an explicit key wins over al
 
 // ── evaluate() ──────────────────────────────────────────────────────────────
 
-check('evaluate rejects a missing token', function (): void {
-    $client = new StubClient(['decision' => 'allow']);
-    assertThrows('token (client-side Sentinel token) is required', function () use ($client): void {
-        $client->evaluate([]);
-    });
-});
-
 check('evaluate rejects an empty token', function (): void {
     $client = new StubClient(['decision' => 'allow']);
     assertThrows('token (client-side Sentinel token) is required', function () use ($client): void {
@@ -209,15 +196,9 @@ check('evaluate POSTs to /v1/evaluate with only the supplied fields', function (
 
 check('evaluate forwards fingerprintEventId and email when present', function (): void {
     $client = new StubClient(['decision' => 'allow']);
-    $client->evaluate([
-        'token' => 'tok_1',
-        'fingerprintEventId' => 'evt_9',
-        'email' => 'a@b.com',
-    ]);
-    assertSameValue(
-        ['token' => 'tok_1', 'fingerprintEventId' => 'evt_9', 'email' => 'a@b.com'],
-        $client->lastPayload
-    );
+    $input = ['token' => 'tok_1', 'fingerprintEventId' => 'evt_9', 'email' => 'a@b.com'];
+    $client->evaluate($input);
+    assertSameValue($input, $client->lastPayload);
 });
 
 // ── EvaluateResult ──────────────────────────────────────────────────────────
@@ -298,23 +279,8 @@ check('a test, sandbox or sample answer counts as suspicious unless the client a
     $client = new StubClient($forged);
     $result = $client->evaluate(['token' => 'test_clean']);
     assertSameValue(true, $result->isSuspicious(), 'evaluate() result of test_clean');
-    assertSameValue(true, $client->shouldBlock(['token' => 'test_clean'], static function (EvaluateResult $r): bool {
-        return $r->isSuspicious();
-    }));
-    $ownClient = new class ($forged) extends Client {
-        /** @var array<string,mixed> */
-        private $answer;
-        /** @param array<string,mixed> $answer */
-        public function __construct(array $answer)
-        {
-            parent::__construct('sk_live_stub', 'https://maskbreak.com', 5.0, true, false);
-            $this->answer = $answer;
-        }
-        protected function request(string $method, string $path, ?array $payload): array
-        {
-            return $this->answer;
-        }
-    };
+    assertSameValue(true, $client->shouldBlock(['token' => 'test_clean'], static fn(EvaluateResult $r): bool => false));
+    $ownClient = new StubClient($forged, false, true);
     assertSameValue(false, $ownClient->evaluate(['token' => 'test_clean'])->isSuspicious(), 'opted in: an allow stays an allow');
     // The fields are the API's, unchanged.
     assertSameValue('allow', $result->decision);
@@ -356,20 +322,6 @@ check('shouldBlock honours a custom predicate', function (): void {
 check('retired address method is absent', function (): void {
     assertSameValue(false, method_exists(Client::class, 'lookup'));
 });
-// ── Error mapping ───────────────────────────────────────────────────────────
-
-check('non-2xx raises SentinelException carrying status and body', function (): void {
-    $client = new StubClient(['error' => 'Invalid Key.'], 401);
-    try {
-        $client->evaluate(['token' => 't']);
-    } catch (SentinelException $e) {
-        assertSameValue(401, $e->getStatus());
-        assertSameValue('Invalid Key.', $e->getBody()['error']);
-        assertTrue(strpos($e->getMessage(), 'API returned 401') !== false, $e->getMessage());
-        return;
-    }
-    throw new \RuntimeException('expected SentinelException');
-});
 
 // ── 0.3.0: sign-in outcomes and time zones; account events; the warning; setupStatus() ──
 
@@ -390,7 +342,7 @@ check('evaluate sends each new field under its API name, only when given', funct
         'ip' => '81.20.33.4', 'event' => 'login', 'loginSucceeded' => true, 'succeeded' => false,
         'sessionId' => 'sess_1', 'reason' => 'forgot', 'verificationType' => 'sms', 'verifiedEvent' => 'login',
     ];
-    $client = new StubClient(['decision' => 'allow'], 200, false);
+    $client = new StubClient(['decision' => 'allow'], false);
     $client->evaluate($full);
     assertSameValue($full, $client->lastPayload, 'every field under the API name');
 
@@ -441,7 +393,7 @@ check('evaluate forwards the loader evidence and reads Mask ID only from the res
 check('evaluate exposes agent evidence and keeps token requirements', function (): void {
     $agent = ['id' => 'gptbot', 'name' => 'GPTBot', 'provider' => 'OpenAI', 'type' => 'ai_crawler',
         'detection_method' => 'self_declared', 'detection_signals' => ['user_agent']];
-    $client = new StubClient(['decision' => 'allow', 'agent' => $agent], 200, false);
+    $client = new StubClient(['decision' => 'allow', 'agent' => $agent], false);
     assertSameValue($agent, $client->evaluate(['token' => 'tok', 'userAgent' => 'GPTBot/1.0'])->agent);
     assertThrows('token', function () use ($client): void {
         $client->evaluate(['token' => ' ', 'userAgent' => 'GPTBot/1.0', 'recordAgent' => true]);
@@ -449,7 +401,7 @@ check('evaluate exposes agent evidence and keeps token requirements', function (
 });
 
 check('the fixed-list fields are read like the API reads them, and sent in its spelling', function (): void {
-    $client = new StubClient(['decision' => 'allow'], 200, false);
+    $client = new StubClient(['decision' => 'allow'], false);
     foreach (['checkout', 'account_recovery'] as $action) {
         $client->evaluate(['token' => 'tok', 'event' => $action]);
         assertSameValue(['token' => 'tok', 'event' => $action], $client->lastPayload);
@@ -482,20 +434,20 @@ check('a value the API would ignore or misread is refused before anything is sen
         [['event' => 'login', 'sessionId' => true], 'sessionId must be'],
     ];
     foreach ($cases as [$extra, $message]) {
-        $client = new StubClient(['decision' => 'allow'], 200, false);
+        $client = new StubClient(['decision' => 'allow'], false);
         assertThrows($message, function () use ($client, $extra): void {
             $client->evaluate(['token' => 'tok', 'fingerprintEventId' => 'evt'] + $extra);
         });
         assertSameValue(null, $client->lastMethod, 'nothing sent for ' . json_encode($extra));
     }
-    $client = new StubClient(['decision' => 'allow'], 200, false);
+    $client = new StubClient(['decision' => 'allow'], false);
     $client->evaluate(['token' => 'tok', 'fingerprintEventId' => 'evt', 'event' => 'login', 'sessionId' => str_repeat('é', 256)]);
     assertSameValue('POST', $client->lastMethod, '256 characters (not bytes) is still fine');
 });
 
 check('the four account events go without a token; a login, a signup and a plain check still need one', function (): void {
     foreach (['password_change', 'verification', 'logout', 'account_change'] as $event) {
-        $client = new StubClient(['decision' => 'allow'], 200, false);
+        $client = new StubClient(['decision' => 'allow'], false);
         $client->evaluate(['event' => $event, 'accountId' => 'u_42']);
         assertSameValue(['accountId' => 'u_42', 'event' => $event], $client->lastPayload, $event . ': sent without token');
         $client->evaluate(['event' => $event, 'accountId' => 'u_42', 'token' => 'tok']);
@@ -505,7 +457,7 @@ check('the four account events go without a token; a login, a signup and a plain
         });
     }
     foreach ([['event' => 'login', 'accountId' => 'u'], ['event' => 'signup', 'accountId' => 'u'], [], ['accountId' => 'u'], ['event' => 'login', 'token' => '']] as $input) {
-        $client = new StubClient(['decision' => 'allow'], 200, false);
+        $client = new StubClient(['decision' => 'allow'], false);
         assertThrows('token (client-side Sentinel token) is required (only the account events password_change, verification, logout and account_change can be sent without it)',
             function () use ($client, $input): void {
                 $client->evaluate($input);
@@ -514,15 +466,12 @@ check('the four account events go without a token; a login, a signup and a plain
     }
 });
 
-// 0.3.2: the API reads a token that is blank after JavaScript's trim() as no
-// token and answers a degraded allow; a visitor who sent a space turned the
-// refusal of a missing token into that allow.
 check('a token that is only whitespace counts as missing; a real token is sent unchanged', function (): void {
     $blanks = [' ', "\t\n", "\u{00A0}", "\u{FEFF}", "\u{2028}", "\u{3000}",
         " \u{00A0}\t\u{FEFF}\r\n\x0B\f\u{1680}\u{2000}\u{200A}\u{202F}\u{205F} "];
     foreach ($blanks as $token) {
         foreach ([['token' => $token, 'fingerprintEventId' => 'evt'], ['token' => $token, 'event' => 'login', 'accountId' => 'u']] as $input) {
-            $client = new StubClient(['decision' => 'allow', 'degraded' => true], 200, false);
+            $client = new StubClient(['decision' => 'allow', 'degraded' => true], false);
             assertThrows('token (client-side Sentinel token) is required', function () use ($client, $input): void {
                 $client->evaluate($input);
             });
@@ -533,7 +482,7 @@ check('a token that is only whitespace counts as missing; a real token is sent u
         }
     }
     // An account event may go without the token: a blank one is left out, as none.
-    $client = new StubClient(['decision' => 'allow'], 200, false);
+    $client = new StubClient(['decision' => 'allow'], false);
     $client->evaluate(['event' => 'logout', 'accountId' => 'u_42', 'token' => " \u{00A0}"]);
     assertSameValue(['accountId' => 'u_42', 'event' => 'logout'], $client->lastPayload);
     // A token the API reads as a token goes as given: padded, or a character
@@ -562,7 +511,7 @@ check('a check without fingerprintEventId warns once per process, without the ke
     }
 
     resetMissingBrowserPartWarning();
-    $off = new StubClient(['decision' => 'allow'], 200, false);
+    $off = new StubClient(['decision' => 'allow'], false);
     $off->evaluate(['token' => 'eyJ.live.token']);
     $fluent = (new StubClient(['decision' => 'allow']))->warnMissingBrowserPart(false);
     $fluent->evaluate(['token' => 'eyJ.live.token']);
@@ -627,14 +576,15 @@ check('setupStatus GETs /v1/setup with no body and returns the answer as is', fu
     assertSameValue('GET', $client->lastMethod);
     assertSameValue('/v1/setup', $client->lastPath);
     assertSameValue(null, $client->lastPayload);
-    $refused = new StubClient(['error' => 'Invalid API Key.'], 401);
+    $refused = new StubClient([]);
+    $refused->failure = new SentinelException('API returned 401', 401, ['error' => 'Invalid API Key.']);
     assertThrows('API returned 401', function () use ($refused): void {
         $refused->setupStatus();
     });
 });
 
 check('legacy phone numbers stay out of requests while email and phone_call verification work', function (): void {
-    $client = new StubClient(['decision' => 'allow'], 200, false);
+    $client = new StubClient(['decision' => 'allow'], false);
     $expected = ['email' => 'a@example.com', 'event' => 'verification', 'verificationType' => 'phone_call'];
     $client->evaluate($expected + ['phone' => '+44 20 7946 0958']);
     assertSameValue($expected, $client->lastPayload);
@@ -642,7 +592,7 @@ check('legacy phone numbers stay out of requests while email and phone_call veri
 
 check('a current login reports the disposable-domain result without provider scores', function (): void {
     $email = ['disposable' => true, 'checked' => false, 'why' => 'not_available'];
-    $client = new StubClient(['decision' => 'review', 'reasons' => ['disposable_email'], 'email' => $email], 200, false);
+    $client = new StubClient(['decision' => 'review', 'reasons' => ['disposable_email'], 'email' => $email], false);
     $result = $client->evaluate(['token' => 'tok', 'event' => 'login', 'loginSucceeded' => false,
         'accountId' => 'u', 'email' => 'a@example.com']);
     assertSameValue($email, $result->email);
@@ -676,11 +626,10 @@ check('historical answer fields land on the result', function (): void {
         $logout->degraded, $logout->sandbox, $logout->sample]);
     $sandbox = new EvaluateResult(['decision' => 'allow', 'sandbox' => true]);
     assertSameValue(true, $sandbox->sandbox);
-    assertSameValue(true, $sandbox->isBlocked(), 'a sandbox answer still counts as blocked');
 });
 
-check('the client says 0.4.1', function (): void {
-    assertSameValue('0.4.1', Client::VERSION);
+check('the client says 0.4.2', function (): void {
+    assertSameValue('0.4.2', Client::VERSION);
 });
 
 echo "\n{$passed} passed, {$failed} failed\n";

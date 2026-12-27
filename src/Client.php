@@ -27,7 +27,7 @@ namespace Sentinel;
  */
 class Client
 {
-    public const VERSION = '0.4.1';
+    public const VERSION = '0.4.2';
 
     private const DEFAULT_ENDPOINT = 'https://maskbreak.com';
     private const DEFAULT_TIMEOUT = 5.0;
@@ -58,13 +58,9 @@ class Client
     private const MAX_SESSION_ID = 256;
 
     /**
-     * A token made only of the characters JavaScript's String.prototype.trim()
-     * removes. POST /v1/evaluate reads such a token as no token at all and
-     * answers it with the degraded allow it gives a missing one, so it is
-     * missing here too (0.3.2): the visitor chooses that field's value, and a
-     * space must not turn the refusal of a missing token into an allow. PHP's
-     * trim() is ASCII-only (it misses U+00A0 and U+FEFF, and strips NUL, which
-     * the API reads as a token), so the set is written out.
+     * Visitors control the token. Match JavaScript's trim() when checking for
+     * a blank value. PHP's trim() misses U+00A0 and U+FEFF and strips NUL,
+     * which the API accepts as a token.
      */
     private const BLANK_TOKEN = '/\A[\x{0009}-\x{000D}\x{0020}\x{00A0}\x{1680}\x{2000}-\x{200A}'
         . '\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}\x{FEFF}]*\z/u';
@@ -322,11 +318,7 @@ class Client
             }
             $payload['projectId'] = $pid;
         }
-        foreach (['reason', 'verificationType', 'verifiedEvent'] as $key) {
-            if (isset($picked[$key])) {
-                $payload[$key] = $picked[$key];
-            }
-        }
+        $payload += $picked;
 
         // Account events may come from server code with no page in front of
         // them, and the fixed test_* tokens never carry a browser part;
@@ -351,15 +343,8 @@ class Client
      * with both parts and, when not, what to change. Works with the live key
      * and the test key. The answer is returned as the API sends it.
      *
-     * `status` is what the latest check showed: waiting (no check in the last 7 days, and none complete before),
-     * complete (both parts, live key), missing_network (no network token),
-     * network_unavailable (a token that could not be read), missing_device (no
-     * device check result), device_unavailable (a result that could not be
-     * read), test_mode (a test token, or the test key without both parts),
-     * test_complete (the test key with both parts: swap in the live key),
-     * ip_restricted, rate_limited (an hourly limit; no account has one since
-     * 2026-10-29), monthly_quota_exceeded (this month's checks are used up,
-     * since 2026-10-27) or request_failed.
+     * `status` describes the latest check. See “Check your setup” in README.md
+     * for the full list of statuses.
      *
      * @return array{status: string, complete: bool, message: string, next_step: string|null,
      *               last_check_at: string|null, complete_checks: int, last_complete_at: string|null,
@@ -527,8 +512,7 @@ class Client
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
         curl_setopt($ch, CURLOPT_CUSTOMREQUEST, $method);
         curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
-        // Whole-request budget, plus a connect ceiling so a black-holed TCP
-        // handshake cannot sit on the full timeout on its own.
+        // Connecting can use the entire request timeout.
         curl_setopt($ch, CURLOPT_TIMEOUT_MS, (int) round($this->timeout * 1000));
         curl_setopt($ch, CURLOPT_CONNECTTIMEOUT_MS, (int) round($this->timeout * 1000));
         // Never negotiate these down. An API key travels in the header.
@@ -593,6 +577,9 @@ class Client
                 'header' => implode("\r\n", $headers),
                 'content' => $body ?? '',
                 'timeout' => $this->timeout,
+                // PHP puts a chunked answer together itself, and its wait for the next chunk
+                // starts again each time. HTTP/1.0 has no chunks, so the limit below holds.
+                'protocol_version' => 1.0,
                 'ignore_errors' => true,   // read the body on 4xx/5xx instead of failing
                 'follow_location' => 0,
             ],

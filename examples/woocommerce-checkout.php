@@ -38,7 +38,7 @@ add_action('wp_enqueue_scripts', static function (): void {
         wp_enqueue_script(
             'sentinel',
             'https://maskbreak.com/assets/sentinel.js',
-            [],
+            ['jquery'],
             null,
             false          // header, not footer: it needs time to resolve before submit
         );
@@ -54,7 +54,10 @@ add_action('wp_enqueue_scripts', static function (): void {
         wp_add_inline_script('sentinel', <<<'JS'
 document.addEventListener('DOMContentLoaded', function () {
     var form = document.querySelector('form.checkout');
-    if (form) form.classList.add('monocle-enriched');
+    if (!form) return;
+    form.classList.add('monocle-enriched');
+    // The page stays open after a failed attempt. Reading the form prepares the next check.
+    jQuery(document.body).on('checkout_error', function () { new FormData(form); });
 });
 JS
         , 'before');

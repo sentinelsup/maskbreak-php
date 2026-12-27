@@ -24,6 +24,9 @@ if ($case === 'slow' || $case === 'steady') {
 } elseif ($case === 'echo') {
     // The request body as received, beside a decision so evaluate() accepts the answer.
     echo json_encode(['decision' => 'allow', 'received' => json_decode((string) file_get_contents('php://input'), true)]);
+} elseif ($case === 'unauthorized') {
+    http_response_code(401);
+    echo '{"error":"Invalid Key."}';
 } elseif ($case === 'error') {
     http_response_code(429);
     echo '{"error":"Try later"}';
