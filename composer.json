@@ -22,7 +22,7 @@
     ],
     "support": {
         "docs": "https://maskbreak.com/api",
-        "issues": "https://github.com/sentinelsup/maskbreak-php/issues"
+        "issues": "https://github.com/maskbreak-labs/maskbreak-php/issues"
     },
     "require": {
         "php": ">=7.4",
