@@ -6,6 +6,11 @@ Check a form submission or a WooCommerce checkout from PHP. The client uses cURL
 
 ## Install
 
+**Upgrading from v0.1.0?** This version sends requests to the former
+`sntlhq.com` domain by default. Upgrade to 0.4.2 or newer before using a
+live key. Check your endpoint settings and replace any `lookup()` call with
+the [visitor check](#quick-start).
+
 ```sh
 composer require "sentinelsup/sdk:^0.4.0"
 ```
@@ -358,7 +363,7 @@ withdrawals and transfers usually want to refuse anything that is not clean:
 
 ```php
 $refuse = $sentinel->shouldBlock(
-    ['token' => $token],
+    ['token' => $token, 'fingerprintEventId' => $eventId, 'browserProbe' => $probe],
     static fn(\Sentinel\EvaluateResult $r): bool => $r->isSuspicious()
 );
 ```
@@ -458,7 +463,7 @@ Do not treat a timeout as an allow decision or blindly replay a mutation.
 use Sentinel\SentinelException;
 
 try {
-    $result = $sentinel->evaluate(['token' => $token]);
+    $result = $sentinel->evaluate(['token' => $token, 'fingerprintEventId' => $eventId, 'browserProbe' => $probe]);
 } catch (SentinelException $e) {
     error_log('sentinel unavailable: ' . $e->getMessage());
     $result = null;              // fail open; rate limits and review still apply

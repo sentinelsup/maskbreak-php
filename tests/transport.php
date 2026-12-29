@@ -21,9 +21,12 @@ if (!is_resource($process)) {
     throw new RuntimeException('Could not start loopback fixture server');
 }
 
+// Allow a slow runner to start either fixture without changing the client deadlines.
+$startupSeconds = 5;
 try {
     $ready = false;
-    for ($i = 0; $i < 100; $i++) {
+    $startBy = microtime(true) + $startupSeconds;
+    while (microtime(true) < $startBy) {
         $probe = @stream_socket_client('tcp://' . $address, $errno, $error, 0.1);
         if ($probe !== false) {
             fclose($probe);
@@ -78,11 +81,11 @@ try {
     }
     $passed += 2;
     // A server that speaks HTTP/1.1 sends such an answer in chunks, which PHP's own test server never does.
-    $chunked = stream_socket_server('tcp://127.0.0.1:0');
-    $port = stream_socket_get_name($chunked, false);
-    fclose($chunked);
+    // Let the child keep the port it binds. Wait for its address before timing the client.
     $slow = proc_open([PHP_BINARY, '-r', '
-        $server = stream_socket_server("tcp://" . $argv[1]);
+        $server = stream_socket_server("tcp://127.0.0.1:0");
+        if ($server === false) exit(1);
+        fwrite(STDOUT, stream_socket_get_name($server, false) . "\n");
         while ($c = @stream_socket_accept($server, 10)) {
             $request = (string) fgets($c);
             if ($request === "") { fclose($c); continue; }
@@ -94,12 +97,20 @@ try {
             }
             if ($chunks) @fwrite($c, "0\r\n\r\n");
             fclose($c);
-        }', $port], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $none);
+        }'], [1 => ['pipe', 'w']], $readyPipes);
+    if (!is_resource($slow)) {
+        throw new RuntimeException('Could not start chunked response fixture');
+    }
     try {
-        for ($i = 0; $i < 100 && ($probe = @stream_socket_client('tcp://' . $port, $errno, $error, 0.1)) === false; $i++) {
-            usleep(10000);
+        $read = [$readyPipes[1]];
+        $write = $except = null;
+        if (stream_select($read, $write, $except, $startupSeconds) !== 1) {
+            throw new RuntimeException('Timed out waiting for chunked response fixture');
         }
-        fclose($probe);
+        $port = trim((string) fgets($readyPipes[1]));
+        if (!preg_match('/^127\.0\.0\.1:[0-9]+$/', $port)) {
+            throw new RuntimeException('Chunked response fixture exited without a loopback address');
+        }
         $started = microtime(true);
         try {
             (new Sentinel\Client('sk_test_fixture', 'http://' . $port, 1.0, false, false))->evaluate(['token' => 'fixture']);
@@ -110,6 +121,7 @@ try {
             }
         }
     } finally {
+        fclose($readyPipes[1]);
         proc_terminate($slow);
         proc_close($slow);
     }
