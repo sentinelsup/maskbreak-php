@@ -12,7 +12,7 @@ live key. Check your endpoint settings and replace any `lookup()` call with
 the [visitor check](#quick-start).
 
 ```sh
-composer require "sentinelsup/sdk:^0.4.0"
+composer require "sentinelsup/sdk:^0.5.0"
 ```
 
 [First visitor check](#quick-start) · [WooCommerce checkout](examples/woocommerce-checkout.php) · [Test your integration](#testing) · [Integration guide](https://maskbreak.com/integrate.md)
@@ -144,6 +144,10 @@ Since v0.1.3, `new \Sentinel\Client()` without a key reads `MASKBREAK_API_KEY`;
 the older `SENTINEL_KEY` and `SENTINEL_API_KEY` names are still read as fallbacks.
 
 ## What's new
+
+### 0.5.0
+
+- `evaluate()` accepts a registered `attemptId` and optional `signupTiming`.
 
 ### 0.4.3
 
@@ -516,6 +520,12 @@ The integration guide has the same flow as a
 component and Route Handler), and the
 [Content-Security-Policy sources](https://maskbreak.com/integrate.md#content-security-policy)
 the script needs.
+
+For a signup, login or checkout, pass the `attemptId` (UUID v4) your server
+registered with a full-scope live key. Use the matching `event`. A retry must
+reuse the same ID and inputs. On signup you can also pass
+`'signupTiming' => ['browser' => 'ios_safari', 'waitMs' => 380]` to record
+whole milliseconds from submit to sending the request.
 
 This synchronous client forwards `token`, `fingerprintEventId`, `browserProbe`, `accountId`,
 `email` and, since 0.3.0, `tz` and sign-in outcome fields. It does not expose

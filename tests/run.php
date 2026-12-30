@@ -335,6 +335,23 @@ function resetMissingBrowserPartWarning(): void
     $property->setValue(null, false);
 }
 
+check('registered attempts and signup timing survive a retry without other form fields', function (): void {
+    $client = new StubClient(['decision' => 'allow'], false);
+    $attempt = '124e4567-e89b-42d3-a456-426614174000';
+    $timing = ['browser' => 'ios_safari', 'waitMs' => 380];
+    $input = ['token' => 'tok', 'fingerprintEventId' => 'evt'];
+    for ($i = 0; $i < 2; $i++) {
+        $signup = $input + ['event' => 'signup', 'attemptId' => $attempt];
+        $client->evaluate($signup + ['signupTiming' => $timing + ['password' => 'omit']]);
+        assertSameValue($signup + ['signupTiming' => $timing], $client->lastPayload);
+    }
+    foreach (['login', 'checkout'] as $event) {
+        $expected = $input + ['event' => $event, 'attemptId' => $attempt];
+        $client->evaluate($expected);
+        assertSameValue($expected, $client->lastPayload);
+    }
+});
+
 check('evaluate sends each new field under its API name, only when given', function (): void {
     $full = [
         'token' => 'tok', 'fingerprintEventId' => 'evt', 'accountId' => 'u_42', 'email' => 'a@example.com',
@@ -425,6 +442,12 @@ check('a value the API would ignore or misread is refused before anything is sen
         [['phone' => 4420794609], 'phone must be a string'],
         [['event' => 'login', 'userAgent' => ['Mozilla']], 'userAgent must be a string'],
         [['recordAgent' => 1], 'recordAgent must be true or false'],
+        [['event' => 'signup', 'attemptId' => 'bad'], 'attemptId'],
+        [['event' => 'logout', 'attemptId' => '124e4567-e89b-42d3-a456-426614174000'], 'attemptId'],
+        [['event' => 'login', 'signupTiming' => ['browser' => 'chrome', 'waitMs' => 0]], 'signupTiming'],
+        [['event' => 'signup', 'signupTiming' => ['browser' => 'chrome', 'waitMs' => -1]], 'signupTiming'],
+        [['event' => 'signup', 'signupTiming' => ['browser' => 'chrome', 'waitMs' => true]], 'signupTiming'],
+        [['event' => 'signup', 'signupTiming' => ['browser' => 'unknown', 'waitMs' => 1]], 'signupTiming'],
         [['agentRequest' => 'bad'], 'agentRequest must be an array'],
         [['agentRequest' => ['host' => 'shop.example']], 'agentRequest.signatureAgent'],
         [['agentRequest' => ['host' => "a\nb"]], 'agentRequest.host'],
@@ -635,8 +658,8 @@ check('historical answer fields land on the result', function (): void {
     assertSameValue(true, $sandbox->sandbox);
 });
 
-check('the client says 0.4.3', function (): void {
-    assertSameValue('0.4.3', Client::VERSION);
+check('the client says 0.5.0', function (): void {
+    assertSameValue('0.5.0', Client::VERSION);
 });
 
 echo "\n{$passed} passed, {$failed} failed\n";

@@ -30,7 +30,7 @@ namespace Sentinel;
  */
 class Client
 {
-    public const VERSION = '0.4.3';
+    public const VERSION = '0.5.0';
 
     private const DEFAULT_ENDPOINT = 'https://maskbreak.com';
     private const DEFAULT_TIMEOUT = 5.0;
@@ -59,6 +59,11 @@ class Client
     private const STRINGS = ['tz', 'userAgent', 'ip', 'browserProbe', 'siteId'];
 
     private const MAX_SESSION_ID = 256;
+    private const ATTEMPT = '/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/D';
+    private const SIGNUP_BROWSERS = [
+        'iphone_safari', 'ios_safari', 'ios_chrome', 'ios_other', 'android_chrome',
+        'android_other', 'chrome', 'safari', 'firefox', 'other',
+    ];
 
     /**
      * Visitors control the token. Match JavaScript's trim() when checking for
@@ -201,6 +206,8 @@ class Client
      *     @var string      $phone              Deprecated. Accepted for compatibility and never sent.
      *     @var string      $event              Action label (login, signup, password_change,
      *                                          verification, logout, account_change, checkout or account_recovery).
+     *     @var string      $attemptId          Registered UUID v4 for this signup, login or checkout.
+     *     @var array{browser:string,waitMs:int} $signupTiming Optional signup form timing.
      *     @var bool        $loginSucceeded     With event login: whether the credential was right.
      *     @var bool        $succeeded          Outcome of a login, password change or verification.
      *                                          Takes precedence over loginSucceeded.
@@ -320,6 +327,23 @@ class Client
                 throw new SentinelException('Sentinel::evaluate: projectId must be a positive integer.');
             }
             $payload['projectId'] = $pid;
+        }
+        if (self::given($input['attemptId'] ?? null)) {
+            $attempt = $input['attemptId'];
+            if (!is_string($attempt) || !preg_match(self::ATTEMPT, $attempt) ||
+                !in_array($picked['event'] ?? null, ['signup', 'login', 'checkout'], true)) {
+                throw new SentinelException('Sentinel::evaluate: attemptId requires a registered UUID v4 and its signup, login or checkout event.');
+            }
+            $payload['attemptId'] = $attempt;
+        }
+        if (self::given($input['signupTiming'] ?? null)) {
+            $timing = $input['signupTiming'];
+            if (($picked['event'] ?? null) !== 'signup' || !is_array($timing) ||
+                !in_array($timing['browser'] ?? null, self::SIGNUP_BROWSERS, true) ||
+                !is_int($timing['waitMs'] ?? null) || $timing['waitMs'] < 0 || $timing['waitMs'] > 9007199254740991) {
+                throw new SentinelException('Sentinel::evaluate: signupTiming requires a signup event, browser family and nonnegative integer waitMs.');
+            }
+            $payload['signupTiming'] = ['browser' => $timing['browser'], 'waitMs' => $timing['waitMs']];
         }
         $payload += $picked;
 
