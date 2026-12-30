@@ -12,7 +12,10 @@ namespace Sentinel;
  *
  *     $sentinel = new \Sentinel\Client();   // reads MASKBREAK_API_KEY from the env
  *     try {
- *         $result = $sentinel->evaluate(['token' => $_POST['monocle'] ?? '']);
+ *         $result = $sentinel->evaluate([
+ *             'token'              => $_POST['monocle'] ?? '',
+ *             'fingerprintEventId' => $_POST['sentinel_fp'] ?? '',
+ *         ]);
  *     } catch (\Sentinel\SentinelException $e) {
  *         $result = null;   // no token, or the call failed: your fallback here
  *     }
@@ -27,7 +30,7 @@ namespace Sentinel;
  */
 class Client
 {
-    public const VERSION = '0.4.2';
+    public const VERSION = '0.4.3';
 
     private const DEFAULT_ENDPOINT = 'https://maskbreak.com';
     private const DEFAULT_TIMEOUT = 5.0;
@@ -339,14 +342,17 @@ class Client
      * Whether your integration's checks arrive complete, and what to fix next
      * (GET /v1/setup, since 0.3.0).
      *
-     * Submit your form once, then call it: it says whether that check arrived
-     * with both parts and, when not, what to change. Works with the live key
-     * and the test key. The answer is returned as the API sends it.
+     * A project key checks the latest matching live visit within seven days.
+     * For workspace history, complete means any live check was ever complete.
+     * The answer is returned as the API sends it.
      *
      * `status` describes the latest check. See “Check your setup” in README.md
      * for the full list of statuses.
      *
      * @return array{status: string, complete: bool, message: string, next_step: string|null,
+     *               verification?: array{scope: 'workspace', state: 'unscoped'|'stale'}|array{
+     *                   scope: 'form', state: 'pending'|'stale'|'incomplete'|'verified',
+     *                   project_id: int|null, event: 'signup'|'login'|'checkout'|null, origin: string|null},
      *               last_check_at: string|null, complete_checks: int, last_complete_at: string|null,
      *               website: array{confirmed: bool, origin: string|null},
      *               script_seen: array{origin: string, at: string, verified?: false}|null, site_id: string|null,

@@ -565,6 +565,7 @@ check('the warning goes to PHP\'s error log, nowhere else', function (): void {
 check('setupStatus GETs /v1/setup with no body and returns the answer as is', function (): void {
     $answer = [
         'status' => 'missing_device', 'complete' => true, 'message' => 'A check arrived, but the browser part is missing.',
+        'verification' => ['scope' => 'workspace', 'state' => 'unscoped'],
         'next_step' => 'Send sentinel_fp as fingerprintEventId.', 'last_check_at' => '2026-10-27T10:00:00.000Z',
         'complete_checks' => 1, 'last_complete_at' => '2026-10-27T09:51:00.000Z',
         'website' => ['confirmed' => true, 'origin' => 'https://shop.example'],
@@ -576,6 +577,12 @@ check('setupStatus GETs /v1/setup with no body and returns the answer as is', fu
     assertSameValue('GET', $client->lastMethod);
     assertSameValue('/v1/setup', $client->lastPath);
     assertSameValue(null, $client->lastPayload);
+    $answer['complete'] = false;
+    $answer['website'] = ['confirmed' => false, 'origin' => null];
+    $answer['script_seen'] = null;
+    $answer['verification'] = ['scope' => 'form', 'state' => 'incomplete', 'project_id' => 7,
+                               'event' => 'signup', 'origin' => 'https://shop.example'];
+    assertSameValue($answer, (new StubClient($answer))->setupStatus());
     $refused = new StubClient([]);
     $refused->failure = new SentinelException('API returned 401', 401, ['error' => 'Invalid API Key.']);
     assertThrows('API returned 401', function () use ($refused): void {
@@ -628,8 +635,8 @@ check('historical answer fields land on the result', function (): void {
     assertSameValue(true, $sandbox->sandbox);
 });
 
-check('the client says 0.4.2', function (): void {
-    assertSameValue('0.4.2', Client::VERSION);
+check('the client says 0.4.3', function (): void {
+    assertSameValue('0.4.3', Client::VERSION);
 });
 
 echo "\n{$passed} passed, {$failed} failed\n";
